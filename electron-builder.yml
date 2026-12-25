@@ -1,5 +1,6 @@
 appId: com.maxscope.app
 productName: Max-Scope
+copyright: Copyright © 2026 RedBrick Software, Inc.
 directories:
   buildResources: build
   output: dist
@@ -8,19 +9,40 @@ files:
   - package.json
 mac:
   category: public.app-category.education
+  icon: build/icon.icns
   target:
     - dmg
-  identity: null
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  notarize: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
+    CFBundleName: Max-Scope
+    CFBundleDisplayName: Max-Scope
     NSCameraUsageDescription: Max-Scope needs access to your USB microscope or camera so you can view live specimens, take photos, and record videos.
 dmg:
+  title: ${productName} ${version}
+  icon: build/icon.icns
   artifactName: ${productName}-${version}-${arch}.${ext}
 win:
   target:
-    - nsis
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  executableName: Max-Scope
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+    publisherName: RedBrick Software, Inc.
+    sign: ./build/win-sign.cjs
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  shortcutName: Max-Scope
+  uninstallDisplayName: Max-Scope
   artifactName: ${productName}-${version}-Setup.${ext}

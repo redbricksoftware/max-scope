@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BrowserWindow,
@@ -14,6 +15,8 @@ import { registerIpcHandlers } from './ipc-handlers';
 import { LocalStorageProvider } from './local-storage';
 import { MEDIA_PROTOCOL_SCHEME, handleMediaRequest } from './media-protocol';
 
+app.setName('Max-Scope');
+
 // Custom schemes must be registered as privileged before Electron's ready event.
 protocol.registerSchemesAsPrivileged([
   {
@@ -27,12 +30,17 @@ protocol.registerSchemesAsPrivileged([
   }
 ]);
 
+const devIconPath = join(__dirname, '../../build/icon.png');
+const windowIcon = !app.isPackaged && existsSync(devIconPath) ? devIconPath : undefined;
+
 function createMainWindow(): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 1024,
     minHeight: 680,
+    title: 'Max-Scope',
+    ...(windowIcon ? { icon: windowIcon } : {}),
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
@@ -65,6 +73,17 @@ function createMainWindow(): BrowserWindow {
 }
 
 void app.whenReady().then(async () => {
+  if (process.platform === 'darwin') {
+    app.setAboutPanelOptions({
+      applicationName: 'Max-Scope',
+      applicationVersion: app.getVersion(),
+      copyright: 'Copyright © 2026 RedBrick Software, Inc.'
+    });
+    if (windowIcon && app.dock) {
+      app.dock.setIcon(windowIcon);
+    }
+  }
+
   const defaultWorkspaceDir = join(app.getPath('documents'), 'Max-Scope');
   const configStore = new ConfigStore(app.getPath('userData'), defaultWorkspaceDir);
   const initialSettings = await configStore.getSettingsView();

@@ -1,9 +1,10 @@
 {
   "name": "max-scope",
+  "productName": "Max-Scope",
   "version": "0.1.0",
   "description": "Friendly USB microscope desktop app for kids and teachers with BYOK AI discovery",
   "main": "./out/main/index.js",
-  "author": "Max-Scope",
+  "author": "RedBrick Software, Inc.",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
@@ -15,7 +16,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "package:mac": "electron-vite build && electron-builder --mac",
-    "package:win": "electron-vite build && electron-builder --win"
+    "package:mac:unsigned": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac",
+    "package:win": "electron-vite build && electron-builder --win",
+    "package:win:unsigned": "WINDOWS_SIGNING=off electron-vite build && WINDOWS_SIGNING=off electron-builder --win",
+    "release:mac": "bash scripts/release-mac.sh",
+    "release:mac:unsigned": "bash scripts/release-mac.sh --unsigned",
+    "icons:build": "node scripts/generate-icons.mjs"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "6.9.1",

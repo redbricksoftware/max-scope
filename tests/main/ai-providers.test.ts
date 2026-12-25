@@ -599,3 +599,116 @@ describe('createAIProvider', () => {
     }
   });
 });
+
+describe('listModels', () => {
+  it('Anthropic listModels queries GET /v1/models and deduplicates results', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'claude-sonnet-4-20250514', display_name: 'Claude Sonnet 4' },
+            { id: 'claude-sonnet-4-20250514', display_name: 'Duplicate' },
+            { id: 'claude-3-5-haiku-latest' }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const provider = new AnthropicAIProvider('sk-ant-key', 'claude-sonnet-4-20250514', fetchMock);
+    const models = await provider.listModels();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.anthropic.com/v1/models',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          'x-api-key': 'sk-ant-key',
+          'anthropic-version': '2023-06-01'
+        })
+      })
+    );
+    expect(models).toEqual([
+      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+      { id: 'claude-3-5-haiku-latest', label: 'claude-3-5-haiku-latest' }
+    ]);
+  });
+
+  it('Gemini listModels filters to generateContent gemini models and sends key in header', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-2.5-flash',
+              displayName: 'Gemini 2.5 Flash',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/gemini-2.5-pro-tts',
+              displayName: 'Gemini TTS',
+              supportedGenerationMethods: ['generateContent']
+            },
+            {
+              name: 'models/text-embedding-004',
+              displayName: 'Embedding',
+              supportedGenerationMethods: ['embedContent']
+            },
+            {
+              name: 'models/imagen-3.0-generate',
+              displayName: 'Imagen',
+              supportedGenerationMethods: ['generateContent']
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const provider = new GeminiAIProvider('AIza-test-key', 'gemini-2.5-flash', fetchMock);
+    const models = await provider.listModels();
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100');
+    expect(url).not.toContain('AIza-test-key');
+    expect(init.method).toBe('GET');
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('AIza-test-key');
+    expect(models).toEqual([{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' }]);
+  });
+
+  it('OpenAI listModels filters chat/vision models and sorts newest created first', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'gpt-4o-mini', created: 100 },
+            { id: 'gpt-4.1', created: 300 },
+            { id: 'o4-mini', created: 200 },
+            { id: 'gpt-4o-realtime-preview', created: 500 },
+            { id: 'text-embedding-3-large', created: 600 },
+            { id: 'dall-e-3', created: 700 },
+            { id: 'whisper-1', created: 800 },
+            { id: 'gpt-4o-transcribe', created: 900 }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const provider = new OpenAIAIProvider('sk-openai-key', 'gpt-4o-mini', fetchMock);
+    const models = await provider.listModels();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.openai.com/v1/models',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ Authorization: 'Bearer sk-openai-key' })
+      })
+    );
+    expect(models).toEqual([
+      { id: 'gpt-4.1', label: 'gpt-4.1' },
+      { id: 'o4-mini', label: 'o4-mini' },
+      { id: 'gpt-4o-mini', label: 'gpt-4o-mini' }
+    ]);
+  });
+});

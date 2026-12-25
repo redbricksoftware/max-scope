@@ -7,6 +7,7 @@ import {
   HardDrive,
   KeyRound,
   Lock,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -15,6 +16,8 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_MODELS,
+  FALLBACK_MODELS,
+  type AIModelOption,
   type AppSettingsView,
   type BYOKProviderKind,
   type WorkspaceInfo
@@ -127,6 +130,20 @@ export function SettingsModal({
   const [aiStatus, setAiStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(
     null
   );
+  const [modelOptions, setModelOptions] = useState<Record<BYOKProviderKind, AIModelOption[]>>({
+    anthropic: [...FALLBACK_MODELS.anthropic],
+    gemini: [...FALLBACK_MODELS.gemini],
+    openai: [...FALLBACK_MODELS.openai]
+  });
+  const [modelSources, setModelSources] = useState<Record<BYOKProviderKind, 'live' | 'fallback'>>({
+    anthropic: 'fallback',
+    gemini: 'fallback',
+    openai: 'fallback'
+  });
+  const [modelErrors, setModelErrors] = useState<Partial<Record<BYOKProviderKind, string>>>({});
+  const [loadingModelsFor, setLoadingModelsFor] = useState<BYOKProviderKind | null>(null);
+  const fetchedLiveRef = useRef<Set<BYOKProviderKind>>(new Set());
+  const modelFetchSeqRef = useRef(0);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const [storageStatus, setStorageStatus] = useState<{
@@ -167,6 +184,20 @@ export function SettingsModal({
       setShowResetConfirm(false);
       setApiKeyDrafts({ anthropic: '', gemini: '', openai: '' });
       setAiStatus(null);
+      setModelOptions({
+        anthropic: [...FALLBACK_MODELS.anthropic],
+        gemini: [...FALLBACK_MODELS.gemini],
+        openai: [...FALLBACK_MODELS.openai]
+      });
+      setModelSources({
+        anthropic: 'fallback',
+        gemini: 'fallback',
+        openai: 'fallback'
+      });
+      setModelErrors({});
+      setLoadingModelsFor(null);
+      fetchedLiveRef.current.clear();
+      modelFetchSeqRef.current += 1;
       setStorageStatus(null);
       setNewPin('');
       setConfirmPin('');
@@ -215,6 +246,87 @@ export function SettingsModal({
   }, [isOpen, handleClose]);
 
   const isLocked = settings.pinEnabled && unlockedPin === null;
+
+  const fetchModelsForProvider = useCallback(
+    async (provider: BYOKProviderKind, opts?: { apiKey?: string; pin?: string }) => {
+      const seq = (modelFetchSeqRef.current += 1);
+      setLoadingModelsFor(provider);
+      setModelErrors((prev) => {
+        const next = { ...prev };
+        delete next[provider];
+        return next;
+      });
+      try {
+        const result = await window.maxScope.listModels({
+          provider,
+          apiKey: opts?.apiKey,
+          pin: opts?.pin
+        });
+        if (seq !== modelFetchSeqRef.current) {
+          return;
+        }
+        setModelOptions((prev) => ({
+          ...prev,
+          [provider]: result.models.length > 0 ? result.models : [...FALLBACK_MODELS[provider]]
+        }));
+        setModelSources((prev) => ({
+          ...prev,
+          [provider]: result.source
+        }));
+        if (result.source === 'live') {
+          fetchedLiveRef.current.add(provider);
+        }
+        if (result.error) {
+          setModelErrors((prev) => ({ ...prev, [provider]: result.error }));
+        }
+      } catch (err) {
+        if (seq !== modelFetchSeqRef.current) {
+          return;
+        }
+        if (settings.pinEnabled && isPinError(err)) {
+          setUnlockedPin(null);
+          setPinEntry('');
+          setPinError(getErrorMessage(err, 'Parent/Teacher PIN required.'));
+          return;
+        }
+        setModelErrors((prev) => ({
+          ...prev,
+          [provider]: getErrorMessage(err, 'Could not fetch models.')
+        }));
+      } finally {
+        if (seq === modelFetchSeqRef.current) {
+          setLoadingModelsFor((prev) => (prev === provider ? null : prev));
+        }
+      }
+    },
+    [settings.pinEnabled]
+  );
+
+  // Auto-fetch live models once per modal session when viewing a configured provider.
+  useEffect(() => {
+    if (!isOpen || isLocked || activeSection !== 'ai') {
+      return;
+    }
+    if (!settings.apiKeys[selectedProvider].configured) {
+      return;
+    }
+    if (fetchedLiveRef.current.has(selectedProvider)) {
+      return;
+    }
+    fetchedLiveRef.current.add(selectedProvider);
+    void fetchModelsForProvider(selectedProvider, {
+      pin: settings.pinEnabled ? (unlockedPin ?? undefined) : undefined
+    });
+  }, [
+    isOpen,
+    isLocked,
+    activeSection,
+    selectedProvider,
+    settings.apiKeys,
+    settings.pinEnabled,
+    unlockedPin,
+    fetchModelsForProvider
+  ]);
 
   if (!isOpen) {
     return null;
@@ -342,6 +454,7 @@ export function SettingsModal({
         kind: 'success',
         message: `${activeProviderMeta.name} API key saved securely.`
       });
+      await fetchModelsForProvider(selectedProvider, { pin: currentPin });
     } catch (err) {
       if (!handlePossiblePinFailure(err)) {
         setAiStatus({
@@ -364,6 +477,20 @@ export function SettingsModal({
       });
       onSettingsUpdated(updated);
       setApiKeyDrafts((prev) => ({ ...prev, [selectedProvider]: '' }));
+      fetchedLiveRef.current.delete(selectedProvider);
+      setModelOptions((prev) => ({
+        ...prev,
+        [selectedProvider]: [...FALLBACK_MODELS[selectedProvider]]
+      }));
+      setModelSources((prev) => ({
+        ...prev,
+        [selectedProvider]: 'fallback'
+      }));
+      setModelErrors((prev) => {
+        const next = { ...prev };
+        delete next[selectedProvider];
+        return next;
+      });
       setAiStatus({
         kind: 'success',
         message: `${activeProviderMeta.name} API key cleared.`
@@ -414,8 +541,9 @@ export function SettingsModal({
     }
   };
 
-  const handleSaveModel = async () => {
-    const trimmed = activeModelDraft.trim() || DEFAULT_MODELS[selectedProvider];
+  const handleSelectModel = async (nextModel: string) => {
+    const trimmed = nextModel.trim() || DEFAULT_MODELS[selectedProvider];
+    setModelDrafts((prev) => ({ ...prev, [selectedProvider]: trimmed }));
     setBusyAction('model');
     setAiStatus(null);
     try {
@@ -424,21 +552,32 @@ export function SettingsModal({
         currentPin
       );
       onSettingsUpdated(updated);
-      setModelDrafts((prev) => ({ ...prev, [selectedProvider]: trimmed }));
       setAiStatus({
         kind: 'success',
         message: `Model updated to ${trimmed}.`
       });
     } catch (err) {
+      setModelDrafts((prev) => ({
+        ...prev,
+        [selectedProvider]: settings.models[selectedProvider]
+      }));
       if (!handlePossiblePinFailure(err)) {
         setAiStatus({
           kind: 'error',
-          message: getErrorMessage(err, 'Could not save model override.')
+          message: getErrorMessage(err, 'Could not save model selection.')
         });
       }
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleRefreshModels = async () => {
+    const trimmedDraft = activeKeyDraft.trim();
+    await fetchModelsForProvider(selectedProvider, {
+      apiKey: trimmedDraft.length > 0 ? trimmedDraft : undefined,
+      pin: currentPin
+    });
   };
 
   const handleChooseFolder = async () => {
@@ -881,42 +1020,77 @@ export function SettingsModal({
                     </div>
                   </div>
 
-                  {/* Model Override */}
+                  {/* Model Selector */}
                   <div>
                     <div className="mb-1 flex items-center justify-between">
                       <label
                         htmlFor={`model-${selectedProvider}`}
                         className="text-xs font-semibold text-slate-700"
                       >
-                        Model Override
+                        Model
                       </label>
                       <span className="text-[11px] text-slate-400">
                         Default: {DEFAULT_MODELS[selectedProvider]}
                       </span>
                     </div>
                     <div className="flex gap-2">
-                      <input
-                        id={`model-${selectedProvider}`}
-                        type="text"
-                        value={activeModelDraft}
-                        onChange={(event) =>
-                          setModelDrafts((prev) => ({
-                            ...prev,
-                            [selectedProvider]: event.target.value
-                          }))
-                        }
-                        aria-label={`${activeProviderMeta.name} Model`}
-                        className="flex-1 rounded-xl border border-lab-border bg-white px-3 py-2 text-xs font-mono text-slate-800 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-teal-500/20"
-                      />
+                      {(() => {
+                        const baseOptions = modelOptions[selectedProvider] ?? [
+                          ...FALLBACK_MODELS[selectedProvider]
+                        ];
+                        const currentModel =
+                          activeModelDraft || settings.models[selectedProvider];
+                        const hasCurrent = baseOptions.some((opt) => opt.id === currentModel);
+                        const renderedOptions = hasCurrent
+                          ? baseOptions
+                          : [{ id: currentModel, label: `${currentModel} (Saved)` }, ...baseOptions];
+                        return (
+                          <select
+                            id={`model-${selectedProvider}`}
+                            value={currentModel}
+                            onChange={(event) => void handleSelectModel(event.target.value)}
+                            disabled={busyAction !== null}
+                            aria-label={`${activeProviderMeta.name} Model`}
+                            className="flex-1 rounded-xl border border-lab-border bg-white px-3 py-2 text-xs text-slate-800 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:opacity-60"
+                          >
+                            {renderedOptions.map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {option.label === option.id
+                                  ? option.id
+                                  : `${option.label} — ${option.id}`}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                       <button
                         type="button"
-                        onClick={handleSaveModel}
-                        disabled={busyAction !== null}
-                        className="rounded-xl border border-lab-border bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                        onClick={() => void handleRefreshModels()}
+                        disabled={loadingModelsFor === selectedProvider || busyAction !== null}
+                        aria-label="Refresh models"
+                        title="Query provider for available models"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-lab-border bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                       >
-                        Save Model
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${
+                            loadingModelsFor === selectedProvider ? 'animate-spin' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>Refresh</span>
                       </button>
                     </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {loadingModelsFor === selectedProvider
+                        ? `Fetching live models from ${activeProviderMeta.name}...`
+                        : modelErrors[selectedProvider]
+                          ? `Using suggested models (${modelErrors[selectedProvider]})`
+                          : modelSources[selectedProvider] === 'live'
+                            ? `Loaded ${modelOptions[selectedProvider].length} live models from ${activeProviderMeta.name}.`
+                            : activeKeyStatus.configured || activeKeyDraft.trim().length > 0
+                              ? 'Showing suggested models — click Refresh to query the provider.'
+                              : `${activeProviderMeta.name} requires an API key to list models. Showing suggested defaults.`}
+                    </p>
                   </div>
 
                   {aiStatus && (

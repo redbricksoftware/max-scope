@@ -111,6 +111,7 @@ function createMockApi(overrides: Partial<MaxScopeAPI> = {}): MaxScopeAPI {
     followUpChat: vi.fn(async () => makeSpecimen()),
     verifyQuestStep: vi.fn(async () => ({ matches: false, feedback: '', confidence: 'low' as const })),
     testConnection: vi.fn(async () => ({ ok: true })),
+    listModels: vi.fn(async () => ({ models: [], source: 'fallback' as const })),
     listQuests: vi.fn(async () => makeQuestsWithProgress()),
     saveCustomQuest: vi.fn(async (input: CustomQuestInput) => ({
       id: input.id ?? 'custom-1',

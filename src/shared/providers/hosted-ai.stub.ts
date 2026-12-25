@@ -1,4 +1,5 @@
 import { NotImplementedError } from '../errors';
+import type { AIModelOption } from '../types';
 import type {
   AIProvider,
   FollowUpRequest,
@@ -28,6 +29,10 @@ export class HostedAIProvider implements AIProvider {
   }
 
   async testConnection(): Promise<{ ok: boolean; error?: string }> {
+    throw new NotImplementedError(HOSTED_AI_STUB_MESSAGE);
+  }
+
+  async listModels(): Promise<AIModelOption[]> {
     throw new NotImplementedError(HOSTED_AI_STUB_MESSAGE);
   }
 }

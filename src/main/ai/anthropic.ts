@@ -7,7 +7,8 @@ import type {
   QuestVerifyRequest,
   QuestVerifyResponse
 } from '@shared/providers/ai';
-import { postJson, runConnectionCheck, type RequestContext } from './errors';
+import type { AIModelOption } from '@shared/types';
+import { getJson, postJson, runConnectionCheck, type RequestContext } from './errors';
 import { parseIdentifyResponse, parseQuestVerifyResponse } from './parser';
 import {
   buildFollowUpSystemPrompt,
@@ -17,6 +18,7 @@ import {
 } from './prompts';
 
 const ANTHROPIC_ENDPOINT = 'https://api.anthropic.com/v1/messages';
+const ANTHROPIC_MODELS_ENDPOINT = 'https://api.anthropic.com/v1/models';
 const ANTHROPIC_VERSION = '2023-06-01';
 const PROVIDER_LABEL = 'Anthropic Claude';
 
@@ -221,5 +223,35 @@ export class AnthropicAIProvider implements AIProvider {
         16
       );
     }, this.context);
+  }
+
+  async listModels(): Promise<AIModelOption[]> {
+    const json = (await getJson(
+      this.fetchImpl,
+      ANTHROPIC_MODELS_ENDPOINT,
+      {
+        headers: {
+          'x-api-key': this.apiKey,
+          'anthropic-version': ANTHROPIC_VERSION
+        }
+      },
+      this.context
+    )) as { data?: Array<{ id?: unknown; display_name?: unknown }> };
+
+    const seen = new Set<string>();
+    const options: AIModelOption[] = [];
+    for (const item of json?.data ?? []) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (!id || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      const displayName =
+        typeof item?.display_name === 'string' && item.display_name.trim().length > 0
+          ? item.display_name.trim()
+          : id;
+      options.push({ id, label: displayName });
+    }
+    return options;
   }
 }

@@ -35,6 +35,7 @@ const api: MaxScopeAPI = {
   followUpChat: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, input),
   verifyQuestStep: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_VERIFY_QUEST_STEP, input),
   testConnection: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_TEST_CONNECTION, input),
+  listModels: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_LIST_MODELS, input),
 
   // Quests
   listQuests: () => ipcRenderer.invoke(IPC_CHANNELS.QUESTS_LIST),

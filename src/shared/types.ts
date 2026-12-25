@@ -4,10 +4,37 @@ export type BYOKProviderKind = 'anthropic' | 'gemini' | 'openai';
 
 export type AIProviderKind = BYOKProviderKind | 'hosted';
 
+export interface AIModelOption {
+  id: string;
+  label: string;
+}
+
 export const DEFAULT_MODELS: Record<BYOKProviderKind, string> = {
   anthropic: 'claude-sonnet-4-20250514',
   gemini: 'gemini-2.5-flash',
   openai: 'gpt-4o-mini'
+};
+
+export const FALLBACK_MODELS: Record<BYOKProviderKind, readonly AIModelOption[]> = {
+  anthropic: [
+    { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4 (Default)' },
+    { id: 'claude-opus-4-20250514', label: 'Claude Opus 4' },
+    { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet' },
+    { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' }
+  ],
+  gemini: [
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Default)' },
+    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+    { id: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' }
+  ],
+  openai: [
+    { id: 'gpt-4o-mini', label: 'GPT-4o mini (Default)' },
+    { id: 'gpt-4o', label: 'GPT-4o' },
+    { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+    { id: 'gpt-4.1', label: 'GPT-4.1' },
+    { id: 'o4-mini', label: 'o4-mini' }
+  ]
 };
 
 export interface ApiKeyStatus {

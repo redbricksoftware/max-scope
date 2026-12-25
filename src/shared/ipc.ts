@@ -1,5 +1,6 @@
 import type {
   AIConfidence,
+  AIModelOption,
   AgeLevel,
   AppSettingsView,
   BYOKProviderKind,
@@ -50,6 +51,7 @@ export const IPC_CHANNELS = {
   AI_FOLLOW_UP_CHAT: 'ai:followUpChat',
   AI_VERIFY_QUEST_STEP: 'ai:verifyQuestStep',
   AI_TEST_CONNECTION: 'ai:testConnection',
+  AI_LIST_MODELS: 'ai:listModels',
 
   // Quests CRUD & Progress
   QUESTS_LIST: 'quests:list',
@@ -120,6 +122,18 @@ export interface TestConnectionIpcInput {
   pin?: string;
 }
 
+export interface ListModelsIpcInput {
+  provider: BYOKProviderKind;
+  apiKey?: string;
+  pin?: string;
+}
+
+export interface ListModelsIpcResult {
+  models: AIModelOption[];
+  source: 'live' | 'fallback';
+  error?: string;
+}
+
 export interface MaxScopeAPI {
   // Settings & API keys
   getSettings(): Promise<AppSettingsView>;
@@ -153,6 +167,7 @@ export interface MaxScopeAPI {
   followUpChat(input: FollowUpChatIpcInput): Promise<Specimen>;
   verifyQuestStep(input: VerifyQuestStepIpcInput): Promise<VerifyQuestStepIpcResult>;
   testConnection(input: TestConnectionIpcInput): Promise<{ ok: boolean; error?: string }>;
+  listModels(input: ListModelsIpcInput): Promise<ListModelsIpcResult>;
 
   // Quests
   listQuests(): Promise<QuestWithProgress[]>;

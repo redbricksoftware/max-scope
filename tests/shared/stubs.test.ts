@@ -93,6 +93,7 @@ describe('HostedAIProvider stub', () => {
     ).rejects.toThrow(NotImplementedError);
 
     await expect(ai.testConnection()).rejects.toThrow(NotImplementedError);
+    await expect(ai.listModels()).rejects.toThrow(NotImplementedError);
   });
 });
 

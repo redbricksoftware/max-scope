@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MaxScopeAPI } from '@shared/ipc';
-import { DEFAULT_MODELS, type AppSettingsView } from '@shared/types';
+import { DEFAULT_MODELS, FALLBACK_MODELS, type AppSettingsView } from '@shared/types';
 import { SettingsModal } from '@renderer/components/SettingsModal';
 import { TopNav } from '@renderer/components/TopNav';
 
@@ -58,6 +58,10 @@ function createMockApi(): {
     followUpChat: vi.fn(),
     verifyQuestStep: vi.fn(),
     testConnection: vi.fn().mockResolvedValue({ ok: true }),
+    listModels: vi.fn().mockResolvedValue({
+      models: [...FALLBACK_MODELS.anthropic],
+      source: 'fallback'
+    }),
     listQuests: vi.fn().mockResolvedValue([]),
     saveCustomQuest: vi.fn(),
     deleteCustomQuest: vi.fn().mockResolvedValue(undefined),
@@ -373,7 +377,6 @@ describe('SettingsModal', () => {
     fireEvent.change(screen.getByLabelText('Anthropic Model'), {
       target: { value: 'claude-3-7-sonnet-latest' }
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Model' }));
 
     await waitFor(() => {
       expect(mocks.updateSettings).toHaveBeenCalledWith(
@@ -666,6 +669,88 @@ describe('SettingsModal', () => {
       'true'
     );
     expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
+  });
+
+  it('auto-fetches live models when a configured provider opens, after Save Key, and on Refresh', async () => {
+    mocks.listModels.mockResolvedValue({
+      models: [
+        { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+        { id: 'claude-opus-4-live', label: 'Claude Opus 4 Live' }
+      ],
+      source: 'live'
+    });
+
+    const configuredSettings = makeSettings({
+      apiKeys: {
+        anthropic: { configured: true, last4: '6789' },
+        gemini: { configured: false },
+        openai: { configured: false }
+      }
+    });
+
+    const { rerender } = render(
+      <SettingsModal
+        isOpen={true}
+        settings={configuredSettings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(mocks.listModels).toHaveBeenCalledWith({
+        provider: 'anthropic',
+        apiKey: undefined,
+        pin: undefined
+      });
+      expect(screen.getByRole('option', { name: /Claude Opus 4 Live/i })).toBeInTheDocument();
+      expect(screen.getByText(/Loaded 2 live models from Anthropic/i)).toBeInTheDocument();
+    });
+
+    // Closing & reopening with an unconfigured provider, then saving a key, fetches live models immediately.
+    mocks.listModels.mockClear();
+    rerender(
+      <SettingsModal
+        isOpen={false}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    mocks.saveApiKey.mockResolvedValue(configuredSettings);
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    expect(mocks.listModels).not.toHaveBeenCalled();
+
+    // Refresh with an unsaved key draft passes the draft key to listModels.
+    fireEvent.change(screen.getByLabelText('Anthropic API Key'), {
+      target: { value: 'sk-ant-draft-key' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh models' }));
+    await waitFor(() => {
+      expect(mocks.listModels).toHaveBeenCalledWith({
+        provider: 'anthropic',
+        apiKey: 'sk-ant-draft-key',
+        pin: undefined
+      });
+    });
+
+    mocks.listModels.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Key' }));
+    await waitFor(() => {
+      expect(mocks.saveApiKey).toHaveBeenCalled();
+      expect(mocks.listModels).toHaveBeenCalledWith({
+        provider: 'anthropic',
+        apiKey: undefined,
+        pin: undefined
+      });
+    });
   });
 });
 

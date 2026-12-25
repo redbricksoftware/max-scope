@@ -173,7 +173,7 @@ export function assertApiKey(apiKey: string, providerLabel: string): string {
   return trimmed;
 }
 
-export async function postJson(
+async function requestJson(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
@@ -207,6 +207,24 @@ export async function postJson(
       { code: 'PROVIDER_ERROR', status: response.status }
     );
   }
+}
+
+export async function postJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  ctx: RequestContext
+): Promise<unknown> {
+  return requestJson(fetchImpl, url, { ...init, method: init.method ?? 'POST' }, ctx);
+}
+
+export async function getJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  ctx: RequestContext
+): Promise<unknown> {
+  return requestJson(fetchImpl, url, { ...init, method: 'GET' }, ctx);
 }
 
 export async function runConnectionCheck(

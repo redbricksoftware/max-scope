@@ -7,7 +7,8 @@ import type {
   QuestVerifyRequest,
   QuestVerifyResponse
 } from '@shared/providers/ai';
-import { postJson, runConnectionCheck, type RequestContext } from './errors';
+import type { AIModelOption } from '@shared/types';
+import { getJson, postJson, runConnectionCheck, type RequestContext } from './errors';
 import { parseIdentifyResponse, parseQuestVerifyResponse } from './parser';
 import {
   buildFollowUpSystemPrompt,
@@ -201,5 +202,49 @@ export class GeminiAIProvider implements AIProvider {
         128
       );
     }, this.context);
+  }
+
+  async listModels(): Promise<AIModelOption[]> {
+    const json = (await getJson(
+      this.fetchImpl,
+      `${GEMINI_BASE_URL}?pageSize=100`,
+      {
+        headers: {
+          'x-goog-api-key': this.apiKey
+        }
+      },
+      this.context
+    )) as {
+      models?: Array<{
+        name?: unknown;
+        displayName?: unknown;
+        supportedGenerationMethods?: unknown;
+      }>;
+    };
+
+    const excluded = /(embedding|aqa|tts|imagen|veo)/i;
+    const seen = new Set<string>();
+    const options: AIModelOption[] = [];
+
+    for (const item of json?.models ?? []) {
+      const methods = Array.isArray(item?.supportedGenerationMethods)
+        ? item.supportedGenerationMethods
+        : [];
+      if (!methods.includes('generateContent')) {
+        continue;
+      }
+      const rawName = typeof item?.name === 'string' ? item.name.trim() : '';
+      const id = rawName.replace(/^models\//, '');
+      if (!id || !id.startsWith('gemini-') || excluded.test(id) || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      const displayName =
+        typeof item?.displayName === 'string' && item.displayName.trim().length > 0
+          ? item.displayName.trim()
+          : id;
+      options.push({ id, label: displayName });
+    }
+    return options;
   }
 }

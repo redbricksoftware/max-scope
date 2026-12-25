@@ -7,7 +7,8 @@ import type {
   QuestVerifyRequest,
   QuestVerifyResponse
 } from '@shared/providers/ai';
-import { postJson, runConnectionCheck, type RequestContext } from './errors';
+import type { AIModelOption } from '@shared/types';
+import { getJson, postJson, runConnectionCheck, type RequestContext } from './errors';
 import { parseIdentifyResponse, parseQuestVerifyResponse } from './parser';
 import {
   buildFollowUpSystemPrompt,
@@ -17,6 +18,7 @@ import {
 } from './prompts';
 
 const OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
+const OPENAI_MODELS_ENDPOINT = 'https://api.openai.com/v1/models';
 const PROVIDER_LABEL = 'OpenAI';
 
 type OpenAIContentPart =
@@ -170,5 +172,38 @@ export class OpenAIAIProvider implements AIProvider {
         16
       );
     }, this.context);
+  }
+
+  async listModels(): Promise<AIModelOption[]> {
+    const json = (await getJson(
+      this.fetchImpl,
+      OPENAI_MODELS_ENDPOINT,
+      {
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`
+        }
+      },
+      this.context
+    )) as { data?: Array<{ id?: unknown; created?: unknown }> };
+
+    const allowedPrefix = /^(gpt-|o1|o3|o4|chatgpt-)/i;
+    const excluded =
+      /(realtime|audio|transcribe|tts|search|instruct|embedding|moderation|dall-e|whisper|codex)/i;
+    const seen = new Set<string>();
+    const entries: Array<{ id: string; created: number }> = [];
+
+    for (const item of json?.data ?? []) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (!id || !allowedPrefix.test(id) || excluded.test(id) || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      const created =
+        typeof item?.created === 'number' && Number.isFinite(item.created) ? item.created : 0;
+      entries.push({ id, created });
+    }
+
+    entries.sort((a, b) => b.created - a.created || a.id.localeCompare(b.id));
+    return entries.map(({ id }) => ({ id, label: id }));
   }
 }

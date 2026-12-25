@@ -115,6 +115,7 @@ function createMockApi(): {
     followUpChat: vi.fn(),
     verifyQuestStep: vi.fn(),
     testConnection: vi.fn().mockResolvedValue({ ok: true }),
+    listModels: vi.fn().mockResolvedValue({ models: [], source: 'fallback' }),
     listQuests: vi.fn().mockResolvedValue([]),
     saveCustomQuest: vi.fn(),
     deleteCustomQuest: vi.fn().mockResolvedValue(undefined),

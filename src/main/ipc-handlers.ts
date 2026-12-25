@@ -6,6 +6,8 @@ import {
   type ClearApiKeyInput,
   type FollowUpChatIpcInput,
   type IdentifySpecimenIpcInput,
+  type ListModelsIpcInput,
+  type ListModelsIpcResult,
   type PinEnableInput,
   type SaveApiKeyInput,
   type SettingsUpdateInput,
@@ -21,7 +23,14 @@ import type {
   SpecimenFilter,
   SpecimenPatch
 } from '@shared/providers/storage';
-import type { AIAnalysis, BYOKProviderKind, ChatMessage, Specimen, WorkspaceInfo } from '@shared/types';
+import {
+  FALLBACK_MODELS,
+  type AIAnalysis,
+  type BYOKProviderKind,
+  type ChatMessage,
+  type Specimen,
+  type WorkspaceInfo
+} from '@shared/types';
 import { createAIProvider } from './ai/factory';
 import type { ConfigStore } from './config-store';
 import type { LocalStorageProvider } from './local-storage';
@@ -490,6 +499,39 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
       return {
         ok: false,
         error: error instanceof Error ? error.message : 'Connection test failed.'
+      };
+    }
+  });
+
+  register(IPC_CHANNELS.AI_LIST_MODELS, async (input: unknown): Promise<ListModelsIpcResult> => {
+    const payload = input as ListModelsIpcInput;
+    await requirePin(payload.pin);
+
+    const fallback = [...FALLBACK_MODELS[payload.provider]];
+    const settings = await configStore.getSettingsView();
+    const apiKey =
+      payload.apiKey?.trim() || (await configStore.getDecryptedApiKey(payload.provider));
+    if (!apiKey) {
+      return { models: fallback, source: 'fallback' };
+    }
+
+    try {
+      const provider = createAIProvider(
+        payload.provider,
+        apiKey,
+        settings.models[payload.provider],
+        fetchImpl
+      );
+      const models = await provider.listModels();
+      if (models.length === 0) {
+        return { models: fallback, source: 'fallback' };
+      }
+      return { models, source: 'live' };
+    } catch (error) {
+      return {
+        models: fallback,
+        source: 'fallback',
+        error: error instanceof Error ? error.message : 'Could not fetch models.'
       };
     }
   });

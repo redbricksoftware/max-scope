@@ -480,4 +480,64 @@ describe('registerIpcHandlers', () => {
     expect(revealedBody).toContain('Secret Monarch Wing Scale');
     expect(revealedBody).toContain('Overlapping orange butterfly scales.');
   });
+
+  it('handles AI_LIST_MODELS with PIN gate, fallback when unconfigured, live results, and error fallback', async () => {
+    setup();
+
+    // No key configured -> fallback catalog without calling fetch
+    const fallbackResult = await ipcMain.invoke<{
+      models: Array<{ id: string; label: string }>;
+      source: string;
+    }>(IPC_CHANNELS.AI_LIST_MODELS, { provider: 'anthropic' });
+    expect(fallbackResult.source).toBe('fallback');
+    expect(fallbackResult.models.length).toBeGreaterThan(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // PIN gate enforced when PIN enabled and locked
+    await configStore.setPin('1234');
+    await expect(
+      ipcMain.invoke(IPC_CHANNELS.AI_LIST_MODELS, { provider: 'anthropic' })
+    ).rejects.toThrow(PinRequiredError);
+
+    // Live query using explicit apiKey draft after unlock
+    await ipcMain.invoke(IPC_CHANNELS.PIN_VERIFY, '1234');
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [{ id: 'claude-sonnet-4-20250514', display_name: 'Claude Sonnet 4 Live' }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const liveResult = await ipcMain.invoke<{
+      models: Array<{ id: string; label: string }>;
+      source: string;
+    }>(IPC_CHANNELS.AI_LIST_MODELS, {
+      provider: 'anthropic',
+      apiKey: 'sk-ant-live-key'
+    });
+    expect(liveResult).toEqual({
+      models: [{ id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4 Live' }],
+      source: 'live'
+    });
+
+    // Upstream error falls back gracefully with scrubbed message
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'bad key sk-ant-live-key' } }), {
+        status: 401
+      })
+    );
+    const errResult = await ipcMain.invoke<{
+      models: Array<{ id: string; label: string }>;
+      source: string;
+      error?: string;
+    }>(IPC_CHANNELS.AI_LIST_MODELS, {
+      provider: 'anthropic',
+      apiKey: 'sk-ant-live-key'
+    });
+    expect(errResult.source).toBe('fallback');
+    expect(errResult.models.length).toBeGreaterThan(0);
+    expect(errResult.error).toBeDefined();
+    expect(errResult.error).not.toContain('sk-ant-live-key');
+  });
 });

@@ -1,4 +1,4 @@
-import type { AIConfidence, AIProviderKind, AgeLevel, ChatMessage } from '../types';
+import type { AIConfidence, AIModelOption, AIProviderKind, AgeLevel, ChatMessage } from '../types';
 
 export interface IdentifyRequest {
   imageBase64: string;
@@ -52,4 +52,5 @@ export interface AIProvider {
   followUpChat(req: FollowUpRequest): Promise<FollowUpResponse>;
   verifyQuestStep(req: QuestVerifyRequest): Promise<QuestVerifyResponse>;
   testConnection(): Promise<{ ok: boolean; error?: string }>;
+  listModels(): Promise<AIModelOption[]>;
 }

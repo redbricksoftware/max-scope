@@ -737,7 +737,7 @@ describe('SettingsModal', () => {
         pin: undefined
       });
       expect(screen.getByRole('option', { name: /Claude Opus 4 Live/i })).toBeInTheDocument();
-      expect(screen.getByText(/Loaded 2 live models from Anthropic/i)).toBeInTheDocument();
+      expect(screen.getByText(/Showing 2 top models from Anthropic/i)).toBeInTheDocument();
     });
 
     // Closing & reopening with an unconfigured provider, then saving a key, fetches live models immediately.
@@ -784,6 +784,45 @@ describe('SettingsModal', () => {
         pin: undefined
       });
     });
+    // Switching to OpenAI omits Recommended group and shows a helpful tip.
+    fireEvent.click(screen.getByRole('button', { name: /OpenAI/i }));
+    expect(screen.getByLabelText('OpenAI Model').querySelector('optgroup')).toBeNull();
+    expect(
+      screen.getByText(/Anthropic \(Opus \/ Sonnet\) and Google \(Gemini\) scored highest/i)
+    ).toBeInTheDocument();
+  });
+
+  it('groups recommended and other models in the dropdown with a badge for Anthropic and Google', () => {
+    const { rerender } = render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings({ activeProvider: 'anthropic' })}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    const anthropicSelect = screen.getByLabelText('Anthropic Model');
+    expect(
+      anthropicSelect.querySelector('optgroup[label="Recommended for Microscope"]')
+    ).not.toBeNull();
+    expect(anthropicSelect.querySelector('optgroup[label="Other Models"]')).not.toBeNull();
+    expect(screen.getByText(/Recommended for microscope slides/i)).toBeInTheDocument();
+
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings({ activeProvider: 'gemini' })}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    const geminiSelect = screen.getByLabelText('Google Model');
+    expect(
+      geminiSelect.querySelector('optgroup[label="Recommended for Microscope"]')
+    ).not.toBeNull();
+    expect(geminiSelect.querySelector('optgroup[label="Other Models"]')).not.toBeNull();
   });
 });
 

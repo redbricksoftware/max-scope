@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PinRequiredError } from '@shared/errors';
+import { curateProviderModels } from '@shared/model-catalog';
 import {
   IPC_CHANNELS,
   type ClearApiKeyInput,
@@ -522,7 +523,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
         settings.models[payload.provider],
         fetchImpl
       );
-      const models = await provider.listModels();
+      const rawModels = await provider.listModels();
+      const models = curateProviderModels(payload.provider, rawModels);
       if (models.length === 0) {
         return { models: fallback, source: 'fallback' };
       }

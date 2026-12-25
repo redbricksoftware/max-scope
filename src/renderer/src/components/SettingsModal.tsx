@@ -14,6 +14,7 @@ import {
   Unlock,
   X
 } from 'lucide-react';
+import { isRecommendedModel } from '@shared/model-catalog';
 import {
   DEFAULT_MODELS,
   FALLBACK_MODELS,
@@ -1096,6 +1097,38 @@ export function SettingsModal({
                 </div>
 
                 {/* Step 3: Choose Model */}
+                {(() => {
+                  const baseOptions = modelOptions[selectedProvider] ?? [
+                    ...FALLBACK_MODELS[selectedProvider]
+                  ];
+                  const currentModel =
+                    activeModelDraft || settings.models[selectedProvider];
+                  const hasCurrent = baseOptions.some((opt) => opt.id === currentModel);
+                  const renderedOptions = hasCurrent
+                    ? baseOptions
+                    : [{ id: currentModel, label: `${currentModel} (Saved)` }, ...baseOptions];
+                  const recommendedOptions = renderedOptions.filter(
+                    (opt) => opt.recommended || isRecommendedModel(selectedProvider, opt.id)
+                  );
+                  const otherOptions = renderedOptions.filter(
+                    (opt) => !opt.recommended && !isRecommendedModel(selectedProvider, opt.id)
+                  );
+                  const selectedIsRecommended = isRecommendedModel(
+                    selectedProvider,
+                    currentModel
+                  );
+                  const formatOptionText = (option: AIModelOption, isRec: boolean) => {
+                    if (isRec) {
+                      return option.label === option.id
+                        ? `★ ${option.id} (Recommended)`
+                        : `★ ${option.label} (Recommended) — ${option.id}`;
+                    }
+                    return option.label === option.id
+                      ? option.id
+                      : `${option.label} — ${option.id}`;
+                  };
+
+                  return (
                 <div className="space-y-3 rounded-2xl border border-lab-border bg-slate-50/70 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
@@ -1120,9 +1153,16 @@ export function SettingsModal({
                         </p>
                       </div>
                     </div>
-                    <span className="text-[11px] text-slate-400">
-                      Default: {DEFAULT_MODELS[selectedProvider]}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {selectedIsRecommended && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          ★ Recommended for microscope slides
+                        </span>
+                      )}
+                      <span className="text-[11px] text-slate-400">
+                        Default: {DEFAULT_MODELS[selectedProvider]}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Model Selector */}
@@ -1131,35 +1171,47 @@ export function SettingsModal({
                       {activeProviderMeta.name} Model
                     </label>
                     <div className="flex min-w-0 items-center gap-2">
-                      {(() => {
-                        const baseOptions = modelOptions[selectedProvider] ?? [
-                          ...FALLBACK_MODELS[selectedProvider]
-                        ];
-                        const currentModel =
-                          activeModelDraft || settings.models[selectedProvider];
-                        const hasCurrent = baseOptions.some((opt) => opt.id === currentModel);
-                        const renderedOptions = hasCurrent
-                          ? baseOptions
-                          : [{ id: currentModel, label: `${currentModel} (Saved)` }, ...baseOptions];
-                        return (
-                          <select
-                            id={`model-${selectedProvider}`}
-                            value={currentModel}
-                            onChange={(event) => void handleSelectModel(event.target.value)}
-                            disabled={busyAction !== null}
-                            aria-label={`${activeProviderMeta.name} Model`}
-                            className="min-w-0 w-full flex-1 truncate rounded-xl border border-lab-border bg-white px-3 py-2 text-xs text-slate-800 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:opacity-60"
-                          >
-                            {renderedOptions.map((option) => (
+                      <select
+                        id={`model-${selectedProvider}`}
+                        value={currentModel}
+                        onChange={(event) => void handleSelectModel(event.target.value)}
+                        disabled={busyAction !== null}
+                        aria-label={`${activeProviderMeta.name} Model`}
+                        className="min-w-0 w-full flex-1 truncate rounded-xl border border-lab-border bg-white px-3 py-2 text-xs text-slate-800 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:opacity-60"
+                      >
+                        {recommendedOptions.length > 0 && otherOptions.length > 0 ? (
+                          <>
+                            <optgroup label="Recommended for Microscope">
+                              {recommendedOptions.map((option) => (
+                                <option key={option.id} value={option.id}>
+                                  {formatOptionText(option, true)}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Other Models">
+                              {otherOptions.map((option) => (
+                                <option key={option.id} value={option.id}>
+                                  {formatOptionText(option, false)}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
+                        ) : recommendedOptions.length > 0 ? (
+                          <optgroup label="Recommended for Microscope">
+                            {recommendedOptions.map((option) => (
                               <option key={option.id} value={option.id}>
-                                {option.label === option.id
-                                  ? option.id
-                                  : `${option.label} — ${option.id}`}
+                                {formatOptionText(option, true)}
                               </option>
                             ))}
-                          </select>
-                        );
-                      })()}
+                          </optgroup>
+                        ) : (
+                          renderedOptions.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {formatOptionText(option, false)}
+                            </option>
+                          ))
+                        )}
+                      </select>
                       <button
                         type="button"
                         onClick={() => void handleRefreshModels()}
@@ -1183,11 +1235,17 @@ export function SettingsModal({
                         : modelErrors[selectedProvider]
                           ? `Using suggested models (${modelErrors[selectedProvider]})`
                           : modelSources[selectedProvider] === 'live'
-                            ? `Loaded ${modelOptions[selectedProvider].length} live models from ${activeProviderMeta.name}.`
+                            ? `Showing ${modelOptions[selectedProvider].length} top models from ${activeProviderMeta.name}.`
                             : activeKeyStatus.configured || activeKeyDraft.trim().length > 0
                               ? 'Showing suggested models — click Refresh to query the provider.'
                               : `${activeProviderMeta.name} requires an API key to list models. Showing suggested defaults.`}
                     </p>
+                    {recommendedOptions.length === 0 && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Tip: Anthropic (Opus / Sonnet) and Google (Gemini) scored highest on
+                        microscope slides.
+                      </p>
+                    )}
                   </div>
 
                   {aiStatus && (
@@ -1202,6 +1260,8 @@ export function SettingsModal({
                     </div>
                   )}
                 </div>
+                  );
+                })()}
               </section>
               )}
 

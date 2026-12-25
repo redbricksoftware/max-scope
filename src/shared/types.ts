@@ -7,6 +7,7 @@ export type AIProviderKind = BYOKProviderKind | 'hosted';
 export interface AIModelOption {
   id: string;
   label: string;
+  recommended?: boolean;
 }
 
 export const DEFAULT_MODELS: Record<BYOKProviderKind, string> = {
@@ -17,20 +18,24 @@ export const DEFAULT_MODELS: Record<BYOKProviderKind, string> = {
 
 export const FALLBACK_MODELS: Record<BYOKProviderKind, readonly AIModelOption[]> = {
   anthropic: [
-    { id: 'claude-opus-5-6', label: 'Claude Opus 5.6 (Default)' },
-    { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
+    { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', recommended: true },
+    { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', recommended: true },
     { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
-    { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' }
+    { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+    { id: 'claude-opus-4-20250514', label: 'Claude Opus 4' }
   ],
   gemini: [
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Default)' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', recommended: true },
+    { id: 'gemini-pro-latest', label: 'Gemini Pro Latest', recommended: true },
     { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fastest)' },
-    { id: 'gemini-pro-latest', label: 'Gemini Pro Latest' },
-    { id: 'gemini-flash-latest', label: 'Gemini Flash Latest' }
+    { id: 'gemini-flash-latest', label: 'Gemini Flash Latest' },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon' }
   ],
   openai: [
-    { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra (Default)' },
+    { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
     { id: 'gpt-4.1', label: 'GPT-4.1' },
+    { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
     { id: 'gpt-4o', label: 'GPT-4o' }
   ]
 };

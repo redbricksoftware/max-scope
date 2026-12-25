@@ -1,7 +1,7 @@
 {
   "name": "max-scope",
   "productName": "Max-Scope",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Friendly USB microscope desktop app for kids and teachers with BYOK AI discovery",
   "main": "./out/main/index.js",
   "author": "RedBrick Software, Inc.",

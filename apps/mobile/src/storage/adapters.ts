@@ -182,8 +182,27 @@ export function createExpoFileSystemAdapter(): FileSystemAdapter {
       await FileSystem.deleteAsync(uri, { idempotent: true });
     },
     async moveFile(fromUri: string, toUri: string): Promise<void> {
+      if (fromUri === toUri) {
+        return;
+      }
       const FileSystem = await load();
-      await FileSystem.moveAsync({ from: fromUri, to: toUri });
+      const targetInfo = await FileSystem.getInfoAsync(toUri);
+      if (!targetInfo.exists) {
+        await FileSystem.moveAsync({ from: fromUri, to: toUri });
+        return;
+      }
+
+      // Android File.renameTo() fails when the destination exists; stage the
+      // existing file aside so there is no delete-before-move crash window.
+      const backupUri = `${toUri}.bak-${Date.now()}-${generateUuid()}`;
+      await FileSystem.moveAsync({ from: toUri, to: backupUri });
+      try {
+        await FileSystem.moveAsync({ from: fromUri, to: toUri });
+      } catch (error) {
+        await FileSystem.moveAsync({ from: backupUri, to: toUri }).catch(() => undefined);
+        throw error;
+      }
+      await FileSystem.deleteAsync(backupUri, { idempotent: true }).catch(() => undefined);
     },
     async ensureDir(dirUri: string): Promise<void> {
       const FileSystem = await load();

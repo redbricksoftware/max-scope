@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Specimen } from '@max-scope/core';
 import { STARTER_QUESTS } from '@max-scope/core';
-import type { FileSystemAdapter } from '../../apps/mobile/src/storage/adapters';
+import {
+  createExpoFileSystemAdapter,
+  type FileSystemAdapter
+} from '../../apps/mobile/src/storage/adapters';
 import { MobileStorageProvider } from '../../apps/mobile/src/storage/mobile-storage';
 import { buildSpecimenShareText } from '../../apps/mobile/src/storage/share';
 
@@ -14,6 +17,7 @@ class InMemoryFileSystem implements FileSystemAdapter {
   readonly dirs = new Set<string>();
   failNextIndexWrite = false;
   failNextMove = false;
+  failBackupMove: 'none' | 'primary' | 'all' = 'none';
   deleteCalls: string[] = [];
 
   async readText(uri: string): Promise<string | null> {
@@ -57,6 +61,13 @@ class InMemoryFileSystem implements FileSystemAdapter {
     if (this.failNextMove) {
       this.failNextMove = false;
       throw new Error('Atomic rename failed');
+    }
+    if (
+      toKey.endsWith('.corrupt.bak') &&
+      (this.failBackupMove === 'all' ||
+        (this.failBackupMove === 'primary' && toKey.endsWith('max-scope-data.json.corrupt.bak')))
+    ) {
+      throw new Error('Backup move failed');
     }
     const content = this.files.get(fromKey);
     if (content === undefined) {
@@ -386,5 +397,135 @@ describe('MobileStorageProvider', () => {
 
     await storage.deleteQuest(custom.id);
     expect(await storage.listQuests()).toHaveLength(STARTER_QUESTS.length);
+  });
+
+  it('preserves corrupted max-scope-data.json and throws when backup moveFile fails', async () => {
+    const fs = new InMemoryFileSystem();
+    const corrupted = '{corrupt payload}';
+    await fs.writeText(INDEX_URI, corrupted);
+    fs.failBackupMove = 'all';
+
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    await expect(storage.listSpecimens()).rejects.toThrow('Backup move failed');
+    expect(await fs.readText(INDEX_URI)).toBe(corrupted);
+  });
+
+  it('falls back to a timestamped .corrupt.bak path when primary backup move fails', async () => {
+    const fs = new InMemoryFileSystem();
+    const corrupted = '{corrupt payload}';
+    await fs.writeText(INDEX_URI, corrupted);
+    fs.failBackupMove = 'primary';
+
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    expect(await storage.listSpecimens()).toEqual([]);
+    const backupKey = [...fs.files.keys()].find(
+      (key) => key.startsWith(`${INDEX_URI}.`) && key.endsWith('.corrupt.bak')
+    );
+    expect(backupKey).toBeDefined();
+    expect(await fs.readText(backupKey!)).toBe(corrupted);
+    expect(JSON.parse((await fs.readText(INDEX_URI))!)).toEqual({
+      version: 1,
+      specimens: [],
+      customQuests: [],
+      questProgress: {}
+    });
+  });
+});
+
+describe('createExpoFileSystemAdapter().moveFile', () => {
+  it('moves existing destination to a temp backup before replacing and cleans up temp backup', async () => {
+    const files = new Map<string, string>([
+      ['file:///tmp/src.tmp', 'new-content'],
+      ['file:///tmp/dest.json', 'old-content']
+    ]);
+    const ops: string[] = [];
+
+    vi.resetModules();
+    vi.doMock('expo-file-system', () => ({
+      EncodingType: { UTF8: 'utf8', Base64: 'base64' },
+      async getInfoAsync(uri: string) {
+        return { exists: files.has(uri) };
+      },
+      async moveAsync({ from, to }: { from: string; to: string }) {
+        ops.push(`move:${from}->${to}`);
+        if (files.has(to)) {
+          throw new Error(`Android File.renameTo fails when destination exists: ${to}`);
+        }
+        const value = files.get(from);
+        if (value === undefined) {
+          throw new Error(`Missing source: ${from}`);
+        }
+        files.set(to, value);
+        files.delete(from);
+      },
+      async deleteAsync(uri: string) {
+        ops.push(`delete:${uri}`);
+        files.delete(uri);
+      }
+    }));
+
+    try {
+      const adapter = createExpoFileSystemAdapter();
+      await adapter.moveFile('file:///tmp/src.tmp', 'file:///tmp/dest.json');
+
+      expect(files.get('file:///tmp/dest.json')).toBe('new-content');
+      expect(files.has('file:///tmp/src.tmp')).toBe(false);
+      expect(files.size).toBe(1);
+      expect(ops[0]).toMatch(/^move:file:\/\/\/tmp\/dest\.json->file:\/\/\/tmp\/dest\.json\.bak-/);
+      expect(ops[1]).toBe('move:file:///tmp/src.tmp->file:///tmp/dest.json');
+      expect(ops[2]).toMatch(/^delete:file:\/\/\/tmp\/dest\.json\.bak-/);
+    } finally {
+      vi.doUnmock('expo-file-system');
+    }
+  });
+
+  it('restores the temp backup if replacing the destination fails', async () => {
+    const files = new Map<string, string>([
+      ['file:///tmp/src.tmp', 'new-content'],
+      ['file:///tmp/dest.json', 'old-content']
+    ]);
+    const ops: string[] = [];
+
+    vi.resetModules();
+    vi.doMock('expo-file-system', () => ({
+      EncodingType: { UTF8: 'utf8', Base64: 'base64' },
+      async getInfoAsync(uri: string) {
+        return { exists: files.has(uri) };
+      },
+      async moveAsync({ from, to }: { from: string; to: string }) {
+        ops.push(`move:${from}->${to}`);
+        if (from === 'file:///tmp/src.tmp' && to === 'file:///tmp/dest.json') {
+          throw new Error('Simulated rename failure');
+        }
+        const value = files.get(from);
+        if (value === undefined) {
+          throw new Error(`Missing source: ${from}`);
+        }
+        files.set(to, value);
+        files.delete(from);
+      },
+      async deleteAsync(uri: string) {
+        files.delete(uri);
+      }
+    }));
+
+    try {
+      const adapter = createExpoFileSystemAdapter();
+      await expect(
+        adapter.moveFile('file:///tmp/src.tmp', 'file:///tmp/dest.json')
+      ).rejects.toThrow('Simulated rename failure');
+
+      expect(files.get('file:///tmp/dest.json')).toBe('old-content');
+      expect(files.get('file:///tmp/src.tmp')).toBe('new-content');
+      expect(files.size).toBe(2);
+      expect(ops).toHaveLength(3);
+      expect(ops[0]).toMatch(/^move:file:\/\/\/tmp\/dest\.json->file:\/\/\/tmp\/dest\.json\.bak-/);
+      expect(ops[1]).toBe('move:file:///tmp/src.tmp->file:///tmp/dest.json');
+      expect(ops[2]).toMatch(/^move:file:\/\/\/tmp\/dest\.json\.bak-.*->file:\/\/\/tmp\/dest\.json$/);
+    } finally {
+      vi.doUnmock('expo-file-system');
+    }
   });
 });

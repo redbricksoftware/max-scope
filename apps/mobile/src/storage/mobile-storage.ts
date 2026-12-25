@@ -619,7 +619,12 @@ export class MobileStorageProvider implements StorageProvider {
       }
     } catch {
       const backupUri = `${dataFileUri}${CORRUPT_BACKUP_SUFFIX}`;
-      await this.fs.moveFile(dataFileUri, backupUri).catch(() => undefined);
+      try {
+        await this.fs.moveFile(dataFileUri, backupUri);
+      } catch {
+        const fallbackBackupUri = `${dataFileUri}.${Date.now()}-${generateUuid()}${CORRUPT_BACKUP_SUFFIX}`;
+        await this.fs.moveFile(dataFileUri, fallbackBackupUri);
+      }
       const fresh = createEmptyWorkspaceData();
       await this.writeDataAtomic(workspaceDir, fresh);
       return fresh;

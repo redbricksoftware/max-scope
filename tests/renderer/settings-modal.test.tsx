@@ -1,0 +1,476 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MaxScopeAPI } from '@shared/ipc';
+import { DEFAULT_MODELS, type AppSettingsView } from '@shared/types';
+import { SettingsModal } from '@renderer/components/SettingsModal';
+import { TopNav } from '@renderer/components/TopNav';
+
+function makeSettings(overrides: Partial<AppSettingsView> = {}): AppSettingsView {
+  return {
+    workspacePath: '/Users/kid/Documents/Max-Scope',
+    workspaceName: 'Max-Scope',
+    ageLevel: '6-9',
+    activeProvider: 'anthropic',
+    models: { ...DEFAULT_MODELS },
+    apiKeys: {
+      anthropic: { configured: false },
+      gemini: { configured: false },
+      openai: { configured: false }
+    },
+    pinEnabled: false,
+    safeStorageAvailable: true,
+    ...overrides
+  };
+}
+
+function createMockApi(): {
+  api: MaxScopeAPI;
+  mocks: Record<keyof MaxScopeAPI, ReturnType<typeof vi.fn>>;
+} {
+  const mocks = {
+    getSettings: vi.fn().mockResolvedValue(makeSettings()),
+    updateSettings: vi.fn().mockResolvedValue(makeSettings()),
+    saveApiKey: vi.fn().mockResolvedValue(makeSettings()),
+    clearApiKey: vi.fn().mockResolvedValue(makeSettings()),
+    verifyPin: vi.fn().mockResolvedValue(true),
+    enablePin: vi.fn().mockResolvedValue(makeSettings({ pinEnabled: true })),
+    disablePin: vi.fn().mockResolvedValue(makeSettings({ pinEnabled: false })),
+    resetPinAndClearKeys: vi.fn().mockResolvedValue(makeSettings({ pinEnabled: false })),
+    getWorkspaceInfo: vi.fn().mockResolvedValue({
+      folderPath: '/Users/kid/Documents/Max-Scope',
+      folderName: 'Max-Scope',
+      mediaDir: '/Users/kid/Documents/Max-Scope/media',
+      dataFilePath: '/Users/kid/Documents/Max-Scope/max-scope-data.json',
+      specimenCount: 0
+    }),
+    chooseWorkspaceFolder: vi.fn().mockResolvedValue(null),
+    requestCameraPermission: vi.fn().mockResolvedValue(true),
+    showItemInFolder: vi.fn().mockResolvedValue(undefined),
+    savePhoto: vi.fn(),
+    saveVideo: vi.fn(),
+    listSpecimens: vi.fn().mockResolvedValue([]),
+    getSpecimen: vi.fn().mockResolvedValue(null),
+    updateSpecimen: vi.fn(),
+    deleteSpecimen: vi.fn().mockResolvedValue(undefined),
+    identifySpecimen: vi.fn(),
+    followUpChat: vi.fn(),
+    verifyQuestStep: vi.fn(),
+    testConnection: vi.fn().mockResolvedValue({ ok: true }),
+    listQuests: vi.fn().mockResolvedValue([]),
+    saveCustomQuest: vi.fn(),
+    deleteCustomQuest: vi.fn().mockResolvedValue(undefined),
+    setQuestStepCompletion: vi.fn()
+  } satisfies Record<keyof MaxScopeAPI, ReturnType<typeof vi.fn>>;
+
+  return { api: mocks as unknown as MaxScopeAPI, mocks };
+}
+
+describe('SettingsModal', () => {
+  let mocks: Record<keyof MaxScopeAPI, ReturnType<typeof vi.fn>>;
+
+  beforeEach(() => {
+    const created = createMockApi();
+    mocks = created.mocks;
+    Object.defineProperty(window, 'maxScope', {
+      value: created.api,
+      writable: true,
+      configurable: true
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('shows PIN prompt when pinEnabled is true and unlocks on correct PIN', async () => {
+    const settings = makeSettings({ pinEnabled: true });
+    mocks.verifyPin.mockImplementation(async (pin: string) => pin === '2468');
+
+    const { rerender } = render(
+      <SettingsModal
+        isOpen={true}
+        settings={settings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    expect(screen.getByLabelText('Enter 4-digit PIN')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API Key')).not.toBeInTheDocument();
+
+    // Wrong PIN stays locked
+    fireEvent.change(screen.getByLabelText('Enter 4-digit PIN'), { target: { value: '1111' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+
+    await waitFor(() => {
+      expect(mocks.verifyPin).toHaveBeenCalledWith('1111');
+      expect(screen.getByText(/incorrect pin/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText('Anthropic API Key')).not.toBeInTheDocument();
+
+    // Correct PIN unlocks Settings
+    fireEvent.change(screen.getByLabelText('Enter 4-digit PIN'), { target: { value: '2468' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+
+    await waitFor(() => {
+      expect(mocks.verifyPin).toHaveBeenCalledWith('2468');
+      expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
+    });
+
+    // Closing and reopening clears unlocked PIN and re-locks the modal
+    rerender(
+      <SettingsModal
+        isOpen={false}
+        settings={settings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={settings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    expect(screen.getByLabelText('Enter 4-digit PIN')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API Key')).not.toBeInTheDocument();
+  });
+
+  it('asks confirmation before resetting forgotten PIN and clearing saved API keys', async () => {
+    const lockedSettings = makeSettings({
+      pinEnabled: true,
+      apiKeys: {
+        anthropic: { configured: true, last4: '6789' },
+        gemini: { configured: false },
+        openai: { configured: false }
+      }
+    });
+    const resetSettings = makeSettings({ pinEnabled: false });
+    mocks.resetPinAndClearKeys.mockResolvedValue(resetSettings);
+
+    const onSettingsUpdated = vi.fn();
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={lockedSettings}
+        onClose={vi.fn()}
+        onSettingsUpdated={onSettingsUpdated}
+      />
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Reset PIN & Clear Saved API Keys/i })
+    );
+
+    expect(mocks.resetPinAndClearKeys).not.toHaveBeenCalled();
+    expect(screen.getByText(/permanently clear all saved api keys/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Reset & Clear Keys/i }));
+
+    await waitFor(() => {
+      expect(mocks.resetPinAndClearKeys).toHaveBeenCalledTimes(1);
+      expect(onSettingsUpdated).toHaveBeenCalledWith(resetSettings);
+    });
+  });
+
+  it('shows Anthropic, Gemini, OpenAI, disabled cloud badges, and saves API key with masked last4', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      apiKeys: {
+        anthropic: { configured: true, last4: '6789' },
+        gemini: { configured: false },
+        openai: { configured: false }
+      }
+    });
+    mocks.saveApiKey.mockResolvedValue(afterSave);
+
+    const onSettingsUpdated = vi.fn();
+    const { rerender } = render(
+      <SettingsModal
+        isOpen={true}
+        settings={initial}
+        onClose={vi.fn()}
+        onSettingsUpdated={onSettingsUpdated}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Anthropic/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Google/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /OpenAI/i })).toBeInTheDocument();
+
+    const cloudAiButton = screen.getByRole('button', { name: /Max-Scope Cloud \(Coming Soon\)/i });
+    expect(cloudAiButton).toBeDisabled();
+
+    const cloudSyncBadge = screen.getByText(/Max-Scope Cloud Sync \(Coming Soon\)/i);
+    expect(cloudSyncBadge).toBeInTheDocument();
+    expect(cloudSyncBadge.closest('[aria-disabled="true"], button:disabled')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Anthropic API Key'), {
+      target: { value: 'sk-ant-123456789' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Key' }));
+
+    await waitFor(() => {
+      expect(mocks.saveApiKey).toHaveBeenCalledWith({
+        provider: 'anthropic',
+        apiKey: 'sk-ant-123456789',
+        pin: undefined
+      });
+      expect(onSettingsUpdated).toHaveBeenCalledWith(afterSave);
+    });
+
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={afterSave}
+        onClose={vi.fn()}
+        onSettingsUpdated={onSettingsUpdated}
+      />
+    );
+
+    expect(screen.getByText('Saved securely (••••6789)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Anthropic API Key')).toHaveValue('');
+  });
+
+  it('shows Saved securely without mask when configured key has no last4', () => {
+    const settings = makeSettings({
+      apiKeys: {
+        anthropic: { configured: true },
+        gemini: { configured: false },
+        openai: { configured: false }
+      }
+    });
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={settings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Saved securely')).toBeInTheDocument();
+  });
+
+  it('tests connection and clears key passing unlocked PIN when enabled', async () => {
+    const lockedWithKey = makeSettings({
+      pinEnabled: true,
+      apiKeys: {
+        anthropic: { configured: true, last4: '6789' },
+        gemini: { configured: false },
+        openai: { configured: false }
+      }
+    });
+    const cleared = makeSettings({ pinEnabled: true });
+    mocks.verifyPin.mockResolvedValue(true);
+    mocks.testConnection.mockResolvedValue({ ok: true });
+    mocks.clearApiKey.mockResolvedValue(cleared);
+
+    const onSettingsUpdated = vi.fn();
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={lockedWithKey}
+        onClose={vi.fn()}
+        onSettingsUpdated={onSettingsUpdated}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Enter 4-digit PIN'), { target: { value: '4321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Test Connection' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+
+    await waitFor(() => {
+      expect(mocks.testConnection).toHaveBeenCalledWith({
+        provider: 'anthropic',
+        model: DEFAULT_MODELS.anthropic,
+        apiKey: undefined,
+        pin: '4321'
+      });
+      expect(screen.getByText(/connection succeeded/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Key' }));
+
+    await waitFor(() => {
+      expect(mocks.clearApiKey).toHaveBeenCalledWith({
+        provider: 'anthropic',
+        pin: '4321'
+      });
+      expect(onSettingsUpdated).toHaveBeenCalledWith(cleared);
+    });
+  });
+
+  it('shows inline error when Test Connection fails', async () => {
+    mocks.testConnection.mockResolvedValue({
+      ok: false,
+      error: 'Invalid API key.'
+    });
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Invalid API key.')).toBeInTheDocument();
+    });
+  });
+
+  it('supports model override, folder switching, and PIN enable', async () => {
+    const updatedModel = makeSettings({
+      models: { ...DEFAULT_MODELS, anthropic: 'claude-3-7-sonnet-latest' }
+    });
+    const enabledPin = makeSettings({ pinEnabled: true });
+    mocks.updateSettings.mockResolvedValue(updatedModel);
+    mocks.chooseWorkspaceFolder.mockResolvedValue({
+      folderPath: '/Users/kid/Desktop/BioLab',
+      folderName: 'BioLab',
+      mediaDir: '/Users/kid/Desktop/BioLab/media',
+      dataFilePath: '/Users/kid/Desktop/BioLab/max-scope-data.json',
+      specimenCount: 3
+    });
+    mocks.getSettings.mockResolvedValue(
+      makeSettings({ workspacePath: '/Users/kid/Desktop/BioLab', workspaceName: 'BioLab' })
+    );
+    mocks.enablePin.mockResolvedValue(enabledPin);
+
+    const onSettingsUpdated = vi.fn();
+    const onWorkspaceChanged = vi.fn();
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={onSettingsUpdated}
+        onWorkspaceChanged={onWorkspaceChanged}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Anthropic Model'), {
+      target: { value: 'claude-3-7-sonnet-latest' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Model' }));
+
+    await waitFor(() => {
+      expect(mocks.updateSettings).toHaveBeenCalledWith(
+        { models: { anthropic: 'claude-3-7-sonnet-latest' } },
+        undefined
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose Folder' }));
+
+    await waitFor(() => {
+      expect(mocks.chooseWorkspaceFolder).toHaveBeenCalledWith(undefined);
+      expect(onWorkspaceChanged).toHaveBeenCalledWith(
+        expect.objectContaining({ folderName: 'BioLab' })
+      );
+    });
+
+    fireEvent.change(screen.getByLabelText('New 4-digit PIN'), { target: { value: '5678' } });
+    fireEvent.change(screen.getByLabelText('Confirm 4-digit PIN'), { target: { value: '5678' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable PIN Lock' }));
+
+    await waitFor(() => {
+      expect(mocks.enablePin).toHaveBeenCalledWith({ newPin: '5678' });
+      expect(onSettingsUpdated).toHaveBeenCalledWith(enabledPin);
+    });
+  });
+
+  it('matches stripped PinRequiredError across IPC and re-locks the modal', async () => {
+    const settings = makeSettings({ pinEnabled: true });
+    mocks.verifyPin.mockResolvedValue(true);
+    const strippedError = new Error('Parent/Teacher PIN required.');
+    strippedError.name = 'PinRequiredError';
+    mocks.saveApiKey.mockRejectedValue(strippedError);
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={settings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Enter 4-digit PIN'), { target: { value: '9999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText('Anthropic API Key'), {
+      target: { value: 'sk-ant-secret' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Key' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Enter 4-digit PIN')).toBeInTheDocument();
+    });
+  });
+});
+
+describe('TopNav', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders tabs, age switcher, folder badge, and lock indicator on settings button', () => {
+    const onTabChange = vi.fn();
+    const onAgeLevelChange = vi.fn();
+    const onChooseFolder = vi.fn();
+    const onOpenSettings = vi.fn();
+
+    render(
+      <TopNav
+        activeTab="live"
+        onTabChange={onTabChange}
+        ageLevel="6-9"
+        onAgeLevelChange={onAgeLevelChange}
+        workspaceName="Room-12-Lab"
+        pinEnabled={true}
+        onChooseFolder={onChooseFolder}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Field Notebook/i }));
+    expect(onTabChange).toHaveBeenCalledWith('notebook');
+
+    fireEvent.click(screen.getByRole('button', { name: /Science Quests/i }));
+    expect(onTabChange).toHaveBeenCalledWith('quests');
+
+    fireEvent.click(screen.getByRole('button', { name: /Investigator/i }));
+    expect(onAgeLevelChange).toHaveBeenCalledWith('10-13');
+
+    fireEvent.click(screen.getByRole('button', { name: /Room-12-Lab/i }));
+    expect(onChooseFolder).toHaveBeenCalledTimes(1);
+
+    const settingsBtn = screen.getByRole('button', { name: /Settings/i });
+    expect(settingsBtn).toHaveAttribute('data-pin-locked', 'true');
+    fireEvent.click(settingsBtn);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+});

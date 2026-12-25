@@ -77,6 +77,14 @@ function formatTimestamp(isoString: string): string {
   });
 }
 
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z]+Error:\s*)?/;
+
+function formatErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const cleaned = raw.replace(IPC_ERROR_PREFIX, '').trim();
+  return cleaned || fallback;
+}
+
 function getSpecimenDisplayTitle(specimen: Specimen): string {
   if (specimen.aiAnalysis && !specimen.aiAnalysis.revealed) {
     return 'Mystery Specimen';
@@ -178,7 +186,7 @@ function SpecimenDetailView({
     } catch (err) {
       if (mountedRef.current) {
         setSaveState('error');
-        setSaveError(err instanceof Error ? err.message : 'Could not save changes.');
+        setSaveError(formatErrorMessage(err, 'Could not save changes.'));
       }
     }
   }, []);
@@ -275,7 +283,7 @@ function SpecimenDetailView({
     try {
       await window.maxScope.showItemInFolder(specimen.id);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not open folder.');
+      setActionError(formatErrorMessage(err, 'Could not open folder.'));
     }
   };
 
@@ -292,7 +300,7 @@ function SpecimenDetailView({
       onSpecimenDeleted(specimen.id);
       onBack();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not delete specimen.');
+      setActionError(formatErrorMessage(err, 'Could not delete specimen.'));
       setDeleting(false);
     }
   };
@@ -311,7 +319,7 @@ function SpecimenDetailView({
       onSpecimenUpdated(updated);
     } catch (err) {
       setReExplainError(
-        err instanceof Error ? err.message : 'Could not re-explain this specimen right now.'
+        formatErrorMessage(err, 'Could not re-explain this specimen right now.')
       );
     } finally {
       setReExplaining(false);

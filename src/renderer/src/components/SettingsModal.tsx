@@ -1130,7 +1130,7 @@ export function SettingsModal({
                     <label htmlFor={`model-${selectedProvider}`} className="sr-only">
                       {activeProviderMeta.name} Model
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
                       {(() => {
                         const baseOptions = modelOptions[selectedProvider] ?? [
                           ...FALLBACK_MODELS[selectedProvider]
@@ -1148,7 +1148,7 @@ export function SettingsModal({
                             onChange={(event) => void handleSelectModel(event.target.value)}
                             disabled={busyAction !== null}
                             aria-label={`${activeProviderMeta.name} Model`}
-                            className="flex-1 rounded-xl border border-lab-border bg-white px-3 py-2 text-xs text-slate-800 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:opacity-60"
+                            className="min-w-0 w-full flex-1 truncate rounded-xl border border-lab-border bg-white px-3 py-2 text-xs text-slate-800 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:opacity-60"
                           >
                             {renderedOptions.map((option) => (
                               <option key={option.id} value={option.id}>
@@ -1166,7 +1166,7 @@ export function SettingsModal({
                         disabled={loadingModelsFor === selectedProvider || busyAction !== null}
                         aria-label="Refresh models"
                         title="Query provider for available models"
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-lab-border bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-lab-border bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${

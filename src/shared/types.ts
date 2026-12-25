@@ -24,9 +24,9 @@ export const FALLBACK_MODELS: Record<BYOKProviderKind, readonly AIModelOption[]>
   ],
   gemini: [
     { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Default)' },
-    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
-    { id: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' }
+    { id: 'gemini-pro-latest', label: 'Gemini Pro Latest' },
+    { id: 'gemini-flash-latest', label: 'Gemini Flash Latest' },
+    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' }
   ],
   openai: [
     { id: 'gpt-4o-mini', label: 'GPT-4o mini (Default)' },

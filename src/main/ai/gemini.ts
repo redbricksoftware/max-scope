@@ -222,7 +222,8 @@ export class GeminiAIProvider implements AIProvider {
       }>;
     };
 
-    const excluded = /(embedding|aqa|tts|imagen|veo)/i;
+    const excluded =
+      /(embedding|aqa|tts|imagen|veo|native-audio|computer-use|robotics|deep-research)/i;
     const seen = new Set<string>();
     const options: AIModelOption[] = [];
 

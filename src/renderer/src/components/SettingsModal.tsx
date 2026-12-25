@@ -85,6 +85,14 @@ function sanitizePinInput(raw: string): string {
   return raw.replace(/\D/g, '').slice(0, 4);
 }
 
+function getInitialSelectedProvider(settings: AppSettingsView): BYOKProviderKind {
+  if (settings.apiKeys[settings.activeProvider]?.configured) {
+    return settings.activeProvider;
+  }
+  const firstConfigured = PROVIDERS.find((provider) => settings.apiKeys[provider.id]?.configured);
+  return firstConfigured ? firstConfigured.id : PROVIDERS[0].id;
+}
+
 export function SettingsModal({
   isOpen,
   settings,
@@ -102,8 +110,8 @@ export function SettingsModal({
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resettingPin, setResettingPin] = useState(false);
 
-  const [selectedProvider, setSelectedProvider] = useState<BYOKProviderKind>(
-    settings.activeProvider
+  const [selectedProvider, setSelectedProvider] = useState<BYOKProviderKind>(() =>
+    getInitialSelectedProvider(settings)
   );
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<BYOKProviderKind, string>>({
     anthropic: '',
@@ -168,7 +176,7 @@ export function SettingsModal({
 
     wasOpenRef.current = true;
     setActiveSection(initialSection);
-    setSelectedProvider(settings.activeProvider);
+    setSelectedProvider(getInitialSelectedProvider(settings));
     setModelDrafts({
       anthropic: settings.models.anthropic,
       gemini: settings.models.gemini,
@@ -283,6 +291,11 @@ export function SettingsModal({
     setAiStatus(null);
 
     if (provider === settings.activeProvider) {
+      return;
+    }
+
+    const hasAnyConfiguredKey = PROVIDERS.some((p) => settings.apiKeys[p.id].configured);
+    if (!settings.apiKeys[provider].configured && hasAnyConfiguredKey) {
       return;
     }
 
@@ -786,18 +799,30 @@ export function SettingsModal({
                     <div className="text-sm font-bold text-slate-900">
                       {activeProviderMeta.name} ({activeProviderMeta.subtitle})
                     </div>
-                    {activeKeyStatus.configured ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        {activeKeyStatus.last4
-                          ? `Saved securely (••••${activeKeyStatus.last4})`
-                          : 'Saved securely'}
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                        Not configured
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {activeKeyStatus.configured ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          {activeKeyStatus.last4
+                            ? `Saved securely (••••${activeKeyStatus.last4})`
+                            : 'Saved securely'}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                          Not configured
+                        </span>
+                      )}
+                      {selectedProvider !== settings.activeProvider && activeKeyStatus.configured && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectProvider(selectedProvider)}
+                          disabled={busyAction === 'provider'}
+                          className="rounded-full border border-lab-teal bg-white px-2.5 py-0.5 text-xs font-semibold text-lab-teal hover:bg-teal-50 disabled:opacity-60"
+                        >
+                          Set as Active
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Masked Key Input */}

@@ -46,7 +46,7 @@ describe('ConfigStore', () => {
       workspacePath: defaultWorkspaceDir,
       workspaceName: 'Max-Scope',
       ageLevel: '10-13',
-      activeProvider: 'openai',
+      activeProvider: 'anthropic',
       models: { ...DEFAULT_MODELS },
       apiKeys: {
         anthropic: { configured: false },
@@ -57,7 +57,34 @@ describe('ConfigStore', () => {
       safeStorageAvailable: true
     });
     expect(await store.isPinEnabled()).toBe(false);
-    expect(await store.getDecryptedApiKey('openai')).toBeNull();
+    expect(await store.getDecryptedApiKey('anthropic')).toBeNull();
+  });
+
+  it('auto-activates first configured provider, preserves it on second key, and falls back on clear', async () => {
+    const cipher = createMockCipher(true);
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, cipher);
+
+    // First saved key becomes active automatically
+    let view = await store.setApiKey('gemini', 'AIza-first-key-1111');
+    expect(view.activeProvider).toBe('gemini');
+
+    // Saving a second key does not hijack the already-configured active provider
+    view = await store.setApiKey('openai', 'sk-second-key-2222');
+    expect(view.activeProvider).toBe('gemini');
+
+    // Clearing the active key falls back to the first remaining configured provider
+    view = await store.clearApiKey('gemini');
+    expect(view.activeProvider).toBe('openai');
+
+    // Clearing the last remaining key falls back to the first provider (anthropic)
+    view = await store.clearApiKey('openai');
+    expect(view.activeProvider).toBe('anthropic');
+
+    // Explicit setActiveProvider is still honored even when another provider has a key
+    await store.setApiKey('openai', 'sk-saved-key-3333');
+    await store.setActiveProvider('anthropic');
+    const reloaded = new ConfigStore(userDataDir, defaultWorkspaceDir, cipher);
+    expect((await reloaded.getSettingsView()).activeProvider).toBe('anthropic');
   });
 
   it('persists workspace, age level, active provider, and model overrides across instances', async () => {
@@ -194,11 +221,11 @@ describe('ConfigStore', () => {
     const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
 
     await store.setAgeLevel('14+');
-    await store.setActiveProvider('gemini');
     await store.setPin('4321');
     await store.setApiKey('anthropic', 'sk-ant-1111');
     await store.setApiKey('gemini', 'AIza-gem-2222');
     await store.setApiKey('openai', 'sk-oai-3333');
+    await store.setActiveProvider('gemini');
 
     await store.resetPinAndClearKeys();
 
@@ -227,7 +254,7 @@ describe('ConfigStore', () => {
     const view = await store.getSettingsView();
     expect(view.workspacePath).toBe(defaultWorkspaceDir);
     expect(view.ageLevel).toBe('10-13');
-    expect(view.activeProvider).toBe('openai');
+    expect(view.activeProvider).toBe('anthropic');
     expect(view.pinEnabled).toBe(false);
 
     // Also handle valid JSON of wrong shape

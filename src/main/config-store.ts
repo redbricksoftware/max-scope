@@ -133,6 +133,17 @@ function isProviderKind(value: unknown): value is BYOKProviderKind {
   return typeof value === 'string' && (VALID_PROVIDERS as readonly string[]).includes(value);
 }
 
+function resolveActiveProvider(
+  activeProvider: BYOKProviderKind,
+  encryptedKeys: Partial<Record<BYOKProviderKind, StoredEncryptedKey>>
+): BYOKProviderKind {
+  if (encryptedKeys[activeProvider]) {
+    return activeProvider;
+  }
+  const firstConfigured = VALID_PROVIDERS.find((provider) => Boolean(encryptedKeys[provider]));
+  return firstConfigured ?? activeProvider;
+}
+
 function assertProviderKind(kind: BYOKProviderKind): void {
   if (!isProviderKind(kind)) {
     throw new Error(`Unsupported AI provider: ${String(kind)}`);
@@ -245,6 +256,9 @@ export class ConfigStore {
     const last4 = trimmed.length >= MIN_KEY_LENGTH_FOR_LAST4 ? trimmed.slice(-4) : undefined;
     return this.updateConfig((config) => {
       config.encryptedKeys[kind] = last4 ? { ciphertext, last4 } : { ciphertext };
+      if (!config.encryptedKeys[config.activeProvider]) {
+        config.activeProvider = kind;
+      }
     });
   }
 
@@ -253,6 +267,12 @@ export class ConfigStore {
     assertProviderKind(kind);
     return this.updateConfig((config) => {
       delete config.encryptedKeys[kind];
+      const hasRemainingKey = VALID_PROVIDERS.some((provider) =>
+        Boolean(config.encryptedKeys[provider])
+      );
+      config.activeProvider = hasRemainingKey
+        ? resolveActiveProvider(config.activeProvider, config.encryptedKeys)
+        : VALID_PROVIDERS[0];
     });
   }
 
@@ -327,7 +347,7 @@ export class ConfigStore {
       version: CONFIG_VERSION,
       workspacePath: this.defaultWorkspaceDir,
       ageLevel: '10-13',
-      activeProvider: 'openai',
+      activeProvider: VALID_PROVIDERS[0],
       models: { ...DEFAULT_MODELS },
       encryptedKeys: {}
     };

@@ -615,6 +615,58 @@ describe('SettingsModal', () => {
     expect(screen.getByRole('tab', { name: /Storage/i })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('Workspace Storage')).toBeInTheDocument();
   });
+
+  it('browses unconfigured provider without changing active provider, and activates configured provider', async () => {
+    const settings = makeSettings({
+      activeProvider: 'gemini',
+      apiKeys: {
+        anthropic: { configured: true, last4: '1111' },
+        gemini: { configured: true, last4: '2222' },
+        openai: { configured: false }
+      }
+    });
+    mocks.updateSettings.mockResolvedValue({ ...settings, activeProvider: 'anthropic' });
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={settings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    // Clicking unconfigured OpenAI opens its credential editor without switching activeProvider
+    fireEvent.click(screen.getByRole('button', { name: /OpenAI/i }));
+    expect(screen.getByLabelText('OpenAI API Key')).toBeInTheDocument();
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
+    // Clicking configured Anthropic switches activeProvider to anthropic
+    fireEvent.click(screen.getByRole('button', { name: /Anthropic/i }));
+    await waitFor(() => {
+      expect(mocks.updateSettings).toHaveBeenCalledWith(
+        { activeProvider: 'anthropic' },
+        undefined
+      );
+    });
+  });
+
+  it('defaults selected provider card to Anthropic (first provider) when no keys are configured', () => {
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings({ activeProvider: 'gemini' })}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Anthropic/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
+  });
 });
 
 describe('TopNav', () => {

@@ -109,14 +109,63 @@ function getResolutionFromStream(stream: MediaStream): CameraResolution | null {
   return null;
 }
 
+const STORAGE_KEYS = {
+  deviceId: 'max-scope:camera-device-id',
+  deviceLabel: 'max-scope:camera-device-label',
+  resolution: 'max-scope:camera-resolution'
+} as const;
+
+const VALID_PRESETS = new Set<CameraResolutionPreset>(['1920x1080', '1280x720', '640x480']);
+
+function getSafeStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const storage = window.localStorage;
+      if (typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {
+        return storage;
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+  return null;
+}
+
+function readStoredValue(key: string): string | null {
+  try {
+    return getSafeStorage()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredValue(key: string, value: string): void {
+  try {
+    getSafeStorage()?.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function readStoredResolution(): CameraResolutionPreset {
+  const saved = readStoredValue(STORAGE_KEYS.resolution);
+  if (saved && VALID_PRESETS.has(saved as CameraResolutionPreset)) {
+    return saved as CameraResolutionPreset;
+  }
+  return '1280x720';
+}
+
 /**
  * Manages USB microscope and webcam enumeration, hot-plugging, resolution presets,
  * macOS camera permission requests, and clean stream lifecycle management.
  */
 export function useCamera(): UseCameraResult {
   const [devices, setDevices] = useState<CameraDevice[]>([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
-  const [resolutionPreset, setResolutionPreset] = useState<CameraResolutionPreset>('1280x720');
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
+    () => readStoredValue(STORAGE_KEYS.deviceId) ?? ''
+  );
+  const [resolutionPreset, setResolutionPresetState] =
+    useState<CameraResolutionPreset>(readStoredResolution);
   const [activeResolution, setActiveResolution] = useState<CameraResolution | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [status, setStatus] = useState<CameraStatus>('initializing');
@@ -128,12 +177,25 @@ export function useCamera(): UseCameraResult {
   const activeStreamRef = useRef<MediaStream | null>(null);
   const streamRequestIdRef = useRef<number>(0);
   const refreshRequestIdRef = useRef<number>(0);
-  const selectedDeviceIdRef = useRef<string>('');
+  const devicesRef = useRef<CameraDevice[]>([]);
+  const selectedDeviceIdRef = useRef<string>(readStoredValue(STORAGE_KEYS.deviceId) ?? '');
+  const preferredDeviceLabelRef = useRef<string>(readStoredValue(STORAGE_KEYS.deviceLabel) ?? '');
   const mountedRef = useRef<boolean>(true);
 
   const selectDevice = useCallback((deviceId: string) => {
     selectedDeviceIdRef.current = deviceId;
     setSelectedDeviceId(deviceId);
+    writeStoredValue(STORAGE_KEYS.deviceId, deviceId);
+    const match = devicesRef.current.find((d) => d.deviceId === deviceId);
+    if (match?.label) {
+      preferredDeviceLabelRef.current = match.label;
+      writeStoredValue(STORAGE_KEYS.deviceLabel, match.label);
+    }
+  }, []);
+
+  const setResolutionPreset = useCallback((preset: CameraResolutionPreset) => {
+    setResolutionPresetState(preset);
+    writeStoredValue(STORAGE_KEYS.resolution, preset);
   }, []);
 
   const clearActiveStream = useCallback(() => {
@@ -190,13 +252,13 @@ export function useCamera(): UseCameraResult {
         const allDevices = await navigator.mediaDevices.enumerateDevices();
         if (isStale()) return;
 
-        const videoInputs = allDevices
-          .filter((device) => device.kind === 'videoinput')
-          .map((device, index) => ({
-            deviceId: device.deviceId,
-            label: device.label?.trim() || `Camera ${index + 1}`
-          }));
+        const rawVideoInputs = allDevices.filter((device) => device.kind === 'videoinput');
+        const videoInputs = rawVideoInputs.map((device, index) => ({
+          deviceId: device.deviceId,
+          label: device.label?.trim() || `Camera ${index + 1}`
+        }));
 
+        devicesRef.current = videoInputs;
         setDevices(videoInputs);
 
         if (videoInputs.length === 0) {
@@ -210,11 +272,34 @@ export function useCamera(): UseCameraResult {
         }
 
         const currentSelected = selectedDeviceIdRef.current;
-        const stillPresent = Boolean(
-          currentSelected && videoInputs.some((d) => d.deviceId === currentSelected)
-        );
-        const nextDeviceId = stillPresent ? currentSelected : videoInputs[0].deviceId;
+        const preferredLabel = preferredDeviceLabelRef.current;
+        const idMatch = currentSelected
+          ? videoInputs.find((d) => d.deviceId === currentSelected)
+          : undefined;
+        const labelMatch =
+          !idMatch && preferredLabel
+            ? rawVideoInputs.find((d) => d.label?.trim() === preferredLabel)
+            : undefined;
+        const nextDeviceId = idMatch
+          ? idMatch.deviceId
+          : labelMatch
+            ? labelMatch.deviceId
+            : videoInputs[0].deviceId;
         const deviceChanged = nextDeviceId !== currentSelected;
+
+        // Keep saved label fresh when we matched the user's preferred device,
+        // without overwriting it when temporarily falling back to another camera.
+        if (idMatch || labelMatch) {
+          const matchedRaw = rawVideoInputs.find((d) => d.deviceId === nextDeviceId);
+          const rawLabel = matchedRaw?.label?.trim();
+          if (rawLabel) {
+            preferredDeviceLabelRef.current = rawLabel;
+            writeStoredValue(STORAGE_KEYS.deviceLabel, rawLabel);
+          }
+          if (labelMatch) {
+            writeStoredValue(STORAGE_KEYS.deviceId, nextDeviceId);
+          }
+        }
 
         selectedDeviceIdRef.current = nextDeviceId;
         setPermissionGranted(true);

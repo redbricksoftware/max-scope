@@ -252,6 +252,26 @@ describe('useCamera', () => {
   }
 
   beforeEach(() => {
+    const store = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key: string) => store.get(key) ?? null,
+      key: (index: number) => Array.from(store.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value));
+      }
+    };
+    Object.defineProperty(window, 'localStorage', {
+      value: memoryStorage,
+      writable: true,
+      configurable: true
+    });
     deviceChangeListeners = [];
     mockDevices = [
       { deviceId: 'mic-1', kind: 'audioinput', label: 'Mic' } as MediaDeviceInfo,
@@ -534,5 +554,61 @@ describe('useCamera', () => {
 
     expect(result.current.selectedDeviceId).toBe('cam-new');
     expect(result.current.devices).toEqual([{ deviceId: 'cam-new', label: 'New USB Scope' }]);
+  });
+
+  it('persists selected camera and resolution across unmount/remount (tab switches)', async () => {
+    const stream = createMockStream(1920, 1080);
+    getUserMediaMock.mockResolvedValue(stream.stream);
+
+    const first = renderHook(() => useCamera());
+    await waitFor(() => expect(first.result.current.status).toBe('ready'));
+
+    act(() => {
+      first.result.current.setSelectedDeviceId('cam-2');
+      first.result.current.setResolutionPreset('1920x1080');
+    });
+    await waitFor(() => expect(first.result.current.selectedDeviceId).toBe('cam-2'));
+    first.unmount();
+
+    const second = renderHook(() => useCamera());
+    await waitFor(() => expect(second.result.current.status).toBe('ready'));
+
+    expect(second.result.current.selectedDeviceId).toBe('cam-2');
+    expect(second.result.current.resolutionPreset).toBe('1920x1080');
+  });
+
+  it('restores preferred camera by label when deviceId rotates and preserves preference across unplug', async () => {
+    const stream = createMockStream(1280, 720);
+    getUserMediaMock.mockResolvedValue(stream.stream);
+
+    mockDevices = [
+      { deviceId: 'builtin-1', kind: 'videoinput', label: 'FaceTime HD' } as MediaDeviceInfo,
+      { deviceId: 'scope-old', kind: 'videoinput', label: 'USB Microscope' } as MediaDeviceInfo
+    ];
+
+    const first = renderHook(() => useCamera());
+    await waitFor(() => expect(first.result.current.status).toBe('ready'));
+    act(() => {
+      first.result.current.setSelectedDeviceId('scope-old');
+    });
+    first.unmount();
+
+    // Temporarily unplugged: falls back to FaceTime HD without overwriting preference
+    mockDevices = [
+      { deviceId: 'builtin-1', kind: 'videoinput', label: 'FaceTime HD' } as MediaDeviceInfo
+    ];
+    const unplugged = renderHook(() => useCamera());
+    await waitFor(() => expect(unplugged.result.current.status).toBe('ready'));
+    expect(unplugged.result.current.selectedDeviceId).toBe('builtin-1');
+    unplugged.unmount();
+
+    // Re-plugged with a rotated deviceId: matches by label and restores USB Microscope
+    mockDevices = [
+      { deviceId: 'builtin-1', kind: 'videoinput', label: 'FaceTime HD' } as MediaDeviceInfo,
+      { deviceId: 'scope-rotated', kind: 'videoinput', label: 'USB Microscope' } as MediaDeviceInfo
+    ];
+    const replugged = renderHook(() => useCamera());
+    await waitFor(() => expect(replugged.result.current.status).toBe('ready'));
+    expect(replugged.result.current.selectedDeviceId).toBe('scope-rotated');
   });
 });

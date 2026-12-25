@@ -444,7 +444,13 @@ function SpecimenDetailView({
             </div>
           )}
 
-          <div className="relative flex min-h-[320px] flex-1 items-center justify-center overflow-auto bg-lab-charcoal p-4 sm:min-h-[420px]">
+          <div
+            className={`relative flex max-h-[560px] min-h-[320px] flex-1 overflow-auto bg-lab-charcoal p-4 sm:min-h-[420px] ${
+              specimen.type === 'photo' && photoZoom > 1
+                ? 'items-start justify-start'
+                : 'items-center justify-center'
+            }`}
+          >
             {specimen.type === 'video' ? (
               <video
                 controls
@@ -461,11 +467,18 @@ function SpecimenDetailView({
               <img
                 src={mediaUrlFor(specimen.fileName)}
                 alt={displayTitle}
-                style={{
-                  transform: `scale(${photoZoom})`,
-                  transformOrigin: 'center center'
-                }}
-                className="max-h-[520px] max-w-full rounded-lg object-contain transition-transform duration-150"
+                style={
+                  photoZoom > 1
+                    ? {
+                        width: `${photoZoom * 100}%`,
+                        maxWidth: 'none',
+                        maxHeight: 'none'
+                      }
+                    : undefined
+                }
+                className={`rounded-lg object-contain ${
+                  photoZoom > 1 ? 'shrink-0' : 'max-h-[520px] max-w-full'
+                }`}
               />
             )}
           </div>

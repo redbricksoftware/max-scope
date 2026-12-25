@@ -423,6 +423,51 @@ describe('FieldNotebookView', () => {
     expect(videoEl).toHaveAttribute('controls');
     expect(videoEl).toHaveAttribute('src', 'maxscope-media://file/pond-clip.webm');
   });
+
+  it('sizes zoomed photos via layout dimensions and disables flex centering so corners remain scrollable', () => {
+    const specimen = makeSpecimen({
+      id: 'spec-zoom',
+      fileName: 'spec-zoom.jpg',
+      title: 'Leaf Cell'
+    });
+
+    render(
+      <FieldNotebookView
+        specimens={[specimen]}
+        selectedSpecimenId="spec-zoom"
+        ageLevel="10-13"
+        hasApiKey={false}
+        activeQuestStep={null}
+        onSelectSpecimen={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onSpecimenUpdated={vi.fn()}
+        onSpecimenDeleted={vi.fn()}
+        onQuestVerified={vi.fn()}
+      />
+    );
+
+    const img = screen.getByRole('img', { name: 'Leaf Cell' });
+    const stage = img.parentElement!;
+
+    expect(stage.className).toContain('items-center');
+    expect(stage.className).toContain('justify-center');
+    expect(img.style.transform).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: /zoom in/i }));
+
+    expect(stage.className).toContain('items-start');
+    expect(stage.className).toContain('justify-start');
+    expect(stage.className).not.toContain('justify-center');
+    expect(img.style.width).toBe('150%');
+    expect(img.style.maxWidth).toBe('none');
+    expect(img.style.maxHeight).toBe('none');
+    expect(img.style.transform).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: /^fit$/i }));
+    expect(stage.className).toContain('items-center');
+    expect(stage.className).toContain('justify-center');
+    expect(img.style.width).toBe('');
+  });
 });
 
 describe('ScienceQuestsView', () => {
@@ -653,5 +698,76 @@ describe('App view wiring', () => {
     await waitFor(() => {
       expect(screen.getByText(/Find salt or sugar crystals up close/i)).toBeInTheDocument();
     });
+  });
+
+  it('clears activeQuestStep when its custom quest is deleted', async () => {
+    const customQuest: Quest = {
+      id: 'custom-temp',
+      title: 'Temporary Hunt',
+      description: 'Will be deleted while pinned.',
+      badgeEmoji: '🧪',
+      badgeLabel: 'Temp Scout',
+      builtIn: false,
+      steps: [
+        {
+          id: 'temp-step-1',
+          prompt: 'Find a fuzzy yarn fiber',
+          hint: 'Look at the frayed end.'
+        }
+      ]
+    };
+
+    let currentQuests = makeQuestsWithProgress([customQuest]);
+    api = createMockApi({
+      listQuests: vi.fn(async () => currentQuests),
+      deleteCustomQuest: vi.fn(async (questId) => {
+        currentQuests = currentQuests.filter((q) => q.id !== questId);
+      })
+    });
+    Object.defineProperty(window, 'maxScope', { value: api, configurable: true, writable: true });
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: {
+        enumerateDevices: vi.fn(async () => []),
+        getUserMedia: vi.fn(async () => {
+          throw new Error('No camera in test');
+        }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      },
+      configurable: true,
+      writable: true
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /science quests/i })).toBeInTheDocument();
+    });
+
+    // Pin custom quest step in Live Scope.
+    fireEvent.click(screen.getByRole('button', { name: /science quests/i }));
+    const customCard = screen.getByText('Temporary Hunt').closest('article')!;
+    fireEvent.click(within(customCard).getByRole('button', { name: /start in live scope/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Find a fuzzy yarn fiber/i)).toBeInTheDocument();
+    });
+
+    // Go back to Science Quests and delete the pinned custom quest.
+    fireEvent.click(screen.getByRole('button', { name: /science quests/i }));
+    const cardAgain = screen.getByText('Temporary Hunt').closest('article')!;
+    fireEvent.click(within(cardAgain).getByRole('button', { name: /^delete$/i }));
+    fireEvent.click(within(cardAgain).getByRole('button', { name: /confirm delete/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Temporary Hunt')).not.toBeInTheDocument();
+    });
+
+    // Returning to Live Scope must NOT show the deleted quest's Active Quest banner.
+    fireEvent.click(
+      within(screen.getByRole('navigation')).getByRole('button', { name: /live scope/i })
+    );
+    expect(screen.queryByText(/Find a fuzzy yarn fiber/i)).not.toBeInTheDocument();
   });
 });

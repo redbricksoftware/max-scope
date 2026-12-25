@@ -158,6 +158,22 @@ export function App() {
   const handleQuestsChanged = useCallback(async () => {
     const nextQuests = await window.maxScope.listQuests();
     setQuests(nextQuests);
+    setActiveQuestStep((prev) => {
+      if (!prev) {
+        return null;
+      }
+      const matchedQuest = nextQuests.find((quest) => quest.id === prev.questId);
+      const matchedStep = matchedQuest?.steps.find((step) => step.id === prev.stepId);
+      if (!matchedQuest || !matchedStep) {
+        return null;
+      }
+      return {
+        questId: matchedQuest.id,
+        questTitle: matchedQuest.title,
+        stepId: matchedStep.id,
+        stepPrompt: matchedStep.prompt
+      };
+    });
   }, []);
 
   const handleChooseFolderFromNav = async () => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Compass, Microscope } from 'lucide-react';
+import { Microscope } from 'lucide-react';
 import type {
   ActiveQuestStepRef,
   AgeLevel,
@@ -8,7 +8,9 @@ import type {
   Specimen,
   WorkspaceInfo
 } from '@shared/types';
+import { FieldNotebookView } from './components/FieldNotebookView';
 import { LiveScopeView } from './components/LiveScopeView';
+import { ScienceQuestsView } from './components/ScienceQuestsView';
 import { SettingsModal, type SettingsSection } from './components/SettingsModal';
 import { TopNav, type AppTab } from './components/TopNav';
 
@@ -129,6 +131,35 @@ export function App() {
     setActiveTab('notebook');
   }, []);
 
+  const handleSpecimenDeleted = useCallback(
+    (specimenId: string) => {
+      setSpecimens((prev) => prev.filter((item) => item.id !== specimenId));
+      setSelectedSpecimenId((prev) => (prev === specimenId ? null : prev));
+      // Refresh quests too since deleting a specimen unlinks its quest step reference.
+      void window.maxScope
+        .listQuests()
+        .then((nextQuests) => setQuests(nextQuests))
+        .catch(() => undefined);
+    },
+    []
+  );
+
+  const handleActivateQuestStep = useCallback((step: ActiveQuestStepRef) => {
+    setActiveQuestStep(step);
+    setActiveTab('live');
+  }, []);
+
+  const handleQuestUpdated = useCallback((updatedQuest: QuestWithProgress) => {
+    setQuests((prev) =>
+      prev.map((quest) => (quest.id === updatedQuest.id ? updatedQuest : quest))
+    );
+  }, []);
+
+  const handleQuestsChanged = useCallback(async () => {
+    const nextQuests = await window.maxScope.listQuests();
+    setQuests(nextQuests);
+  }, []);
+
   const handleChooseFolderFromNav = async () => {
     if (!settings) {
       return;
@@ -222,30 +253,29 @@ export function App() {
         )}
 
         {activeTab === 'notebook' && (
-          <section className="mx-auto max-w-5xl rounded-2xl border border-lab-border bg-lab-surface p-8 text-center shadow-sm">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-lab-indigo">
-              <BookOpen className="h-6 w-6" aria-hidden="true" />
-            </div>
-            <h1 className="text-xl font-bold text-slate-900">Field Notebook</h1>
-            <p className="mt-1 text-sm text-slate-600">
-              {specimens.length} specimen{specimens.length === 1 ? '' : 's'} in{' '}
-              <span className="font-semibold">{settings.workspaceName}</span>
-              {selectedSpecimenId ? ` · Selected: ${selectedSpecimenId}` : ''}
-            </p>
-          </section>
+          <FieldNotebookView
+            specimens={specimens}
+            selectedSpecimenId={selectedSpecimenId}
+            ageLevel={settings.ageLevel}
+            hasApiKey={Boolean(settings.apiKeys[settings.activeProvider]?.configured)}
+            activeQuestStep={activeQuestStep}
+            onSelectSpecimen={setSelectedSpecimenId}
+            onOpenSettings={() => openSettings('ai')}
+            onSpecimenUpdated={handleSpecimenUpdated}
+            onSpecimenDeleted={handleSpecimenDeleted}
+            onQuestVerified={handleQuestVerified}
+          />
         )}
 
         {activeTab === 'quests' && (
-          <section className="mx-auto max-w-5xl rounded-2xl border border-lab-border bg-lab-surface p-8 text-center shadow-sm">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-lab-amber">
-              <Compass className="h-6 w-6" aria-hidden="true" />
-            </div>
-            <h1 className="text-xl font-bold text-slate-900">Science Quests</h1>
-            <p className="mt-1 text-sm text-slate-600">
-              {quests.length} quest pack{quests.length === 1 ? '' : 's'} loaded and ready for
-              discovery.
-            </p>
-          </section>
+          <ScienceQuestsView
+            quests={quests}
+            specimens={specimens}
+            onActivateQuestStep={handleActivateQuestStep}
+            onQuestsChanged={handleQuestsChanged}
+            onQuestUpdated={handleQuestUpdated}
+            onOpenSpecimenInNotebook={handleOpenSpecimenInNotebook}
+          />
         )}
       </main>
 

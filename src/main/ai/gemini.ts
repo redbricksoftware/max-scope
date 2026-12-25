@@ -1,0 +1,185 @@
+import type {
+  AIProvider,
+  FollowUpRequest,
+  FollowUpResponse,
+  IdentifyRequest,
+  IdentifyResponse,
+  QuestVerifyRequest,
+  QuestVerifyResponse
+} from '@shared/providers/ai';
+import { postJson, runConnectionCheck, type RequestContext } from './errors';
+import { parseIdentifyResponse, parseQuestVerifyResponse } from './parser';
+import {
+  buildFollowUpSystemPrompt,
+  buildIdentifyUserPrompt,
+  buildQuestVerifyPrompt,
+  buildSystemPrompt
+} from './prompts';
+
+const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+const PROVIDER_LABEL = 'Google Gemini';
+
+type GeminiPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
+interface GeminiContent {
+  role: 'user' | 'model';
+  parts: GeminiPart[];
+}
+
+interface GeminiResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+}
+
+function extractText(data: unknown): string {
+  const parts = (data as GeminiResponse | null)?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((part): part is { text: string } => typeof part?.text === 'string')
+    .map((part) => part.text)
+    .join('\n')
+    .trim();
+}
+
+export class GeminiAIProvider implements AIProvider {
+  readonly kind = 'gemini' as const;
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly model: string,
+    private readonly fetchImpl: typeof fetch = fetch
+  ) {}
+
+  private get context(): RequestContext {
+    return {
+      apiKey: this.apiKey,
+      providerLabel: PROVIDER_LABEL,
+      model: this.model
+    };
+  }
+
+  private get endpoint(): string {
+    return `${GEMINI_BASE_URL}/${encodeURIComponent(this.model)}:generateContent`;
+  }
+
+  private async generateContent(
+    systemInstruction: string,
+    contents: GeminiContent[],
+    maxOutputTokens: number
+  ): Promise<string> {
+    const data = await postJson(
+      this.fetchImpl,
+      this.endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': this.apiKey
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemInstruction }]
+          },
+          contents,
+          generationConfig: {
+            maxOutputTokens
+          }
+        })
+      },
+      this.context
+    );
+    return extractText(data);
+  }
+
+  async identifySpecimen(req: IdentifyRequest): Promise<IdentifyResponse> {
+    const text = await this.generateContent(
+      buildSystemPrompt(req.ageLevel),
+      [
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType: req.mimeType,
+                data: req.imageBase64
+              }
+            },
+            {
+              text: buildIdentifyUserPrompt(req)
+            }
+          ]
+        }
+      ],
+      1024
+    );
+
+    return parseIdentifyResponse(text, Boolean(req.userGuess?.trim()));
+  }
+
+  async followUpChat(req: FollowUpRequest): Promise<FollowUpResponse> {
+    const contents: GeminiContent[] = req.history.map((msg) => ({
+      role: msg.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: msg.content }]
+    }));
+
+    const userParts: GeminiPart[] = [];
+    if (req.imageBase64 && req.mimeType) {
+      userParts.push({
+        inlineData: {
+          mimeType: req.mimeType,
+          data: req.imageBase64
+        }
+      });
+    }
+    userParts.push({ text: req.question });
+    contents.push({ role: 'user', parts: userParts });
+
+    const reply = await this.generateContent(
+      buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary),
+      contents,
+      768
+    );
+
+    return { reply };
+  }
+
+  async verifyQuestStep(req: QuestVerifyRequest): Promise<QuestVerifyResponse> {
+    const text = await this.generateContent(
+      buildSystemPrompt(req.ageLevel),
+      [
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType: req.mimeType,
+                data: req.imageBase64
+              }
+            },
+            {
+              text: buildQuestVerifyPrompt(req)
+            }
+          ]
+        }
+      ],
+      512
+    );
+
+    return parseQuestVerifyResponse(text);
+  }
+
+  async testConnection(): Promise<{ ok: boolean; error?: string }> {
+    return runConnectionCheck(async () => {
+      await this.generateContent(
+        'Respond briefly.',
+        [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
+        16
+      );
+    }, this.context);
+  }
+}

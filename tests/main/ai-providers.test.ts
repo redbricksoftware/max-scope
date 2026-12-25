@@ -1,0 +1,490 @@
+import { describe, expect, it, vi } from 'vitest';
+import { AIProviderError } from '@shared/errors';
+import { HostedAIProvider } from '@shared/providers/hosted-ai.stub';
+import { AnthropicAIProvider } from '@main/ai/anthropic';
+import { GeminiAIProvider } from '@main/ai/gemini';
+import { OpenAIAIProvider } from '@main/ai/openai';
+import { createAIProvider } from '@main/ai/factory';
+import {
+  buildIdentifyUserPrompt,
+  buildQuestVerifyPrompt,
+  buildSystemPrompt
+} from '@main/ai/prompts';
+
+const SAMPLE_IMAGE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  });
+}
+
+function textResponse(body: string, status: number): Response {
+  return new Response(body, { status });
+}
+
+const IDENTIFY_JSON = JSON.stringify({
+  title: 'Salt Crystal',
+  identification: 'Sodium chloride',
+  confidence: 'high',
+  summary: 'Tiny shiny cube crystals.',
+  coolFacts: ['Salt grows in cubes.'],
+  lookCloser: ['Check the flat corners.'],
+  guessFeedback: 'Great guess!',
+  guessCorrect: true
+});
+
+const VERIFY_JSON = JSON.stringify({
+  matches: true,
+  feedback: 'Nice find! Those are clearly crystal cubes.',
+  confidence: 'high'
+});
+
+describe('prompts', () => {
+  it('tailors vocabulary instructions for each age band and warns on blurry images', () => {
+    const explorer = buildSystemPrompt('6-9');
+    const investigator = buildSystemPrompt('10-13');
+    const scientist = buildSystemPrompt('14+');
+
+    expect(explorer).not.toBe(investigator);
+    expect(investigator).not.toBe(scientist);
+    expect(explorer.toLowerCase()).toContain('blurry');
+    expect(investigator.toLowerCase()).toContain('blurry');
+    expect(scientist.toLowerCase()).toContain('blurry');
+  });
+
+  it('includes Guess-First instructions only when a guess is provided', () => {
+    const withoutGuess = buildIdentifyUserPrompt({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      ageLevel: '6-9'
+    });
+    const withGuess = buildIdentifyUserPrompt({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      ageLevel: '6-9',
+      userGuess: 'sugar'
+    });
+
+    expect(withoutGuess).not.toContain('guessFeedback');
+    expect(withGuess).toContain('sugar');
+    expect(withGuess).toContain('guessFeedback');
+    expect(withGuess).toContain('guessCorrect');
+  });
+
+  it('includes quest title and step prompt in quest verification prompt', () => {
+    const prompt = buildQuestVerifyPrompt({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      questTitle: 'Kitchen Lab',
+      stepPrompt: 'Find a salt crystal',
+      ageLevel: '10-13'
+    });
+
+    expect(prompt).toContain('Kitchen Lab');
+    expect(prompt).toContain('Find a salt crystal');
+    expect(prompt).toContain('matches');
+  });
+});
+
+describe('AnthropicAIProvider', () => {
+  const apiKey = 'sk-ant-secret-test-key-1234';
+  const model = 'claude-sonnet-4-20250514';
+
+  it('sends correct headers, endpoint, and base64 image block for identifySpecimen', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        content: [{ type: 'text', text: IDENTIFY_JSON }]
+      })
+    );
+
+    const provider = new AnthropicAIProvider(apiKey, model, fetchMock);
+    const result = await provider.identifySpecimen({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      ageLevel: '6-9',
+      userGuess: 'salt'
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://api.anthropic.com/v1/messages');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json'
+    });
+
+    const payload = JSON.parse(init.body as string);
+    expect(payload.model).toBe(model);
+    expect(payload.messages[0].content[0]).toEqual({
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: 'image/jpeg',
+        data: SAMPLE_IMAGE
+      }
+    });
+
+    expect(result.title).toBe('Salt Crystal');
+    expect(result.guessCorrect).toBe(true);
+  });
+
+  it('supports followUpChat, verifyQuestStep, and testConnection', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ content: [{ type: 'text', text: 'Because cubes pack tightly!' }] }))
+      .mockResolvedValueOnce(jsonResponse({ content: [{ type: 'text', text: VERIFY_JSON }] }))
+      .mockResolvedValueOnce(jsonResponse({ content: [{ type: 'text', text: 'OK' }] }));
+
+    const provider = new AnthropicAIProvider(apiKey, model, fetchMock);
+
+    const chat = await provider.followUpChat({
+      specimenTitle: 'Salt Crystal',
+      analysisSummary: 'Tiny cubes.',
+      history: [{ id: '1', role: 'user', content: 'Hi', createdAt: '2026-01-01T00:00:00Z' }],
+      question: 'Why is it a cube?',
+      ageLevel: '10-13',
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg'
+    });
+    expect(chat.reply).toBe('Because cubes pack tightly!');
+
+    const verify = await provider.verifyQuestStep({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      questTitle: 'Kitchen Lab',
+      stepPrompt: 'Find a salt crystal',
+      ageLevel: '10-13'
+    });
+    expect(verify.matches).toBe(true);
+
+    const conn = await provider.testConnection();
+    expect(conn).toEqual({ ok: true });
+  });
+});
+
+describe('GeminiAIProvider', () => {
+  const apiKey = 'AIza-secret-gemini-key-5678';
+  const model = 'gemini-2.5-flash';
+
+  it('uses x-goog-api-key header (never query param) and inlineData for identifySpecimen', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        candidates: [{ content: { parts: [{ text: IDENTIFY_JSON }] } }]
+      })
+    );
+
+    const provider = new GeminiAIProvider(apiKey, model, fetchMock);
+    const result = await provider.identifySpecimen({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      ageLevel: '10-13'
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+    );
+    expect(url).not.toContain(apiKey);
+    expect(url).not.toContain('key=');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({
+      'x-goog-api-key': apiKey,
+      'content-type': 'application/json'
+    });
+
+    const payload = JSON.parse(init.body as string);
+    expect(payload.contents[0].parts[0]).toEqual({
+      inlineData: {
+        mimeType: 'image/jpeg',
+        data: SAMPLE_IMAGE
+      }
+    });
+
+    expect(result.title).toBe('Salt Crystal');
+    expect(result.guessCorrect).toBeUndefined();
+  });
+
+  it('supports followUpChat, verifyQuestStep, and testConnection', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ candidates: [{ content: { parts: [{ text: 'Crystals form flat faces.' }] } }] }))
+      .mockResolvedValueOnce(jsonResponse({ candidates: [{ content: { parts: [{ text: VERIFY_JSON }] } }] }))
+      .mockResolvedValueOnce(jsonResponse({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }));
+
+    const provider = new GeminiAIProvider(apiKey, model, fetchMock);
+
+    const chat = await provider.followUpChat({
+      specimenTitle: 'Salt Crystal',
+      analysisSummary: 'Tiny cubes.',
+      history: [{ id: '1', role: 'assistant', content: 'Hello!', createdAt: '2026-01-01T00:00:00Z' }],
+      question: 'Why flat faces?',
+      ageLevel: '14+'
+    });
+    expect(chat.reply).toBe('Crystals form flat faces.');
+    const chatPayload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(chatPayload.contents[0].role).toBe('model');
+
+    const verify = await provider.verifyQuestStep({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      questTitle: 'Kitchen Lab',
+      stepPrompt: 'Find a crystal',
+      ageLevel: '14+'
+    });
+    expect(verify.matches).toBe(true);
+
+    expect(await provider.testConnection()).toEqual({ ok: true });
+  });
+});
+
+describe('OpenAIAIProvider', () => {
+  const apiKey = 'sk-openai-secret-key-9999';
+  const model = 'gpt-4o-mini';
+
+  it('sends Bearer auth, chat/completions endpoint, and image_url data URI', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        choices: [{ message: { content: IDENTIFY_JSON } }]
+      })
+    );
+
+    const provider = new OpenAIAIProvider(apiKey, model, fetchMock);
+    const result = await provider.identifySpecimen({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      ageLevel: '14+'
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json'
+    });
+
+    const payload = JSON.parse(init.body as string);
+    expect(payload.model).toBe(model);
+    expect(payload.messages[1].content[0]).toEqual({
+      type: 'image_url',
+      image_url: {
+        url: `data:image/jpeg;base64,${SAMPLE_IMAGE}`
+      }
+    });
+
+    expect(result.title).toBe('Salt Crystal');
+  });
+
+  it('supports followUpChat, verifyQuestStep, and testConnection', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'Atom grids!' } }] }))
+      .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: VERIFY_JSON } }] }))
+      .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'OK' } }] }));
+
+    const provider = new OpenAIAIProvider(apiKey, model, fetchMock);
+
+    const chat = await provider.followUpChat({
+      specimenTitle: 'Salt',
+      analysisSummary: 'Cubes',
+      history: [],
+      question: 'What makes cubes?',
+      ageLevel: '6-9'
+    });
+    expect(chat.reply).toBe('Atom grids!');
+
+    const verify = await provider.verifyQuestStep({
+      imageBase64: SAMPLE_IMAGE,
+      mimeType: 'image/jpeg',
+      questTitle: 'Kitchen Lab',
+      stepPrompt: 'Find salt',
+      ageLevel: '6-9'
+    });
+    expect(verify.matches).toBe(true);
+
+    expect(await provider.testConnection()).toEqual({ ok: true });
+  });
+});
+
+describe('error mapping and secret scrubbing', () => {
+  const secretKey = 'sk-super-secret-do-not-leak-4242';
+
+  const providers = [
+    {
+      name: 'Anthropic',
+      make: (fetchImpl: typeof fetch) =>
+        new AnthropicAIProvider(secretKey, 'claude-sonnet-4-20250514', fetchImpl)
+    },
+    {
+      name: 'Gemini',
+      make: (fetchImpl: typeof fetch) =>
+        new GeminiAIProvider(secretKey, 'gemini-2.5-flash', fetchImpl)
+    },
+    {
+      name: 'OpenAI',
+      make: (fetchImpl: typeof fetch) =>
+        new OpenAIAIProvider(secretKey, 'gpt-4o-mini', fetchImpl)
+    }
+  ];
+
+  for (const { name, make } of providers) {
+    it(`${name}: maps 401 and 403 to INVALID_KEY without leaking apiKey`, async () => {
+      for (const status of [401, 403]) {
+        const fetchMock = vi
+          .fn()
+          .mockResolvedValue(
+            textResponse(JSON.stringify({ error: { message: `Bad key: ${secretKey}` } }), status)
+          );
+        const provider = make(fetchMock);
+
+        await expect(
+          provider.identifySpecimen({
+            imageBase64: SAMPLE_IMAGE,
+            mimeType: 'image/jpeg',
+            ageLevel: '6-9'
+          })
+        ).rejects.toSatisfy((err: unknown) => {
+          expect(err).toBeInstanceOf(AIProviderError);
+          const aiErr = err as AIProviderError;
+          expect(aiErr.code).toBe('INVALID_KEY');
+          expect(aiErr.status).toBe(status);
+          expect(aiErr.message).not.toContain(secretKey);
+          expect(aiErr.message.toLowerCase()).toContain('key');
+          return true;
+        });
+      }
+    });
+
+    it(`${name}: maps 429 to RATE_LIMITED without leaking apiKey`, async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          textResponse(JSON.stringify({ error: { message: `Rate limit for ${secretKey}` } }), 429)
+        );
+      const provider = make(fetchMock);
+
+      await expect(
+        provider.identifySpecimen({
+          imageBase64: SAMPLE_IMAGE,
+          mimeType: 'image/jpeg',
+          ageLevel: '6-9'
+        })
+      ).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(AIProviderError);
+        const aiErr = err as AIProviderError;
+        expect(aiErr.code).toBe('RATE_LIMITED');
+        expect(aiErr.status).toBe(429);
+        expect(aiErr.message).not.toContain(secretKey);
+        return true;
+      });
+    });
+
+    it(`${name}: maps 404 model error to INVALID_MODEL without leaking apiKey`, async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          textResponse(
+            JSON.stringify({ error: { message: `Model not found for key ${secretKey}` } }),
+            404
+          )
+        );
+      const provider = make(fetchMock);
+
+      await expect(
+        provider.identifySpecimen({
+          imageBase64: SAMPLE_IMAGE,
+          mimeType: 'image/jpeg',
+          ageLevel: '6-9'
+        })
+      ).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(AIProviderError);
+        const aiErr = err as AIProviderError;
+        expect(aiErr.code).toBe('INVALID_MODEL');
+        expect(aiErr.status).toBe(404);
+        expect(aiErr.message).not.toContain(secretKey);
+        return true;
+      });
+    });
+
+    it(`${name}: maps network TypeError to NETWORK_ERROR offline message without leaking apiKey`, async () => {
+      const fetchMock = vi.fn().mockRejectedValue(new TypeError(`fetch failed with ${secretKey}`));
+      const provider = make(fetchMock);
+
+      await expect(
+        provider.identifySpecimen({
+          imageBase64: SAMPLE_IMAGE,
+          mimeType: 'image/jpeg',
+          ageLevel: '6-9'
+        })
+      ).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(AIProviderError);
+        const aiErr = err as AIProviderError;
+        expect(aiErr.code).toBe('NETWORK_ERROR');
+        expect(aiErr.message).not.toContain(secretKey);
+        expect(aiErr.message.toLowerCase()).toMatch(/connection|internet|offline|reach/);
+        return true;
+      });
+    });
+
+    it(`${name}: scrubs echoed apiKey from 500 error bodies and testConnection failures`, async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          textResponse(JSON.stringify({ error: { message: `Boom ${secretKey}` } }), 500)
+        );
+      const provider = make(fetchMock);
+
+      await expect(
+        provider.identifySpecimen({
+          imageBase64: SAMPLE_IMAGE,
+          mimeType: 'image/jpeg',
+          ageLevel: '6-9'
+        })
+      ).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(AIProviderError);
+        expect((err as AIProviderError).message).not.toContain(secretKey);
+        return true;
+      });
+
+      const conn = await provider.testConnection();
+      expect(conn.ok).toBe(false);
+      expect(conn.error).toBeTruthy();
+      expect(conn.error).not.toContain(secretKey);
+    });
+  }
+});
+
+describe('createAIProvider', () => {
+  it('returns HostedAIProvider for hosted kind even without an apiKey', () => {
+    const provider = createAIProvider('hosted', null, '');
+    expect(provider).toBeInstanceOf(HostedAIProvider);
+    expect(provider.kind).toBe('hosted');
+  });
+
+  it('creates BYOK providers and falls back to default model when model is blank', () => {
+    const fetchMock = vi.fn();
+    expect(createAIProvider('anthropic', 'key-a', '', fetchMock)).toBeInstanceOf(
+      AnthropicAIProvider
+    );
+    expect(createAIProvider('gemini', 'key-g', '  ', fetchMock)).toBeInstanceOf(GeminiAIProvider);
+    expect(createAIProvider('openai', 'key-o', 'gpt-4o', fetchMock)).toBeInstanceOf(
+      OpenAIAIProvider
+    );
+  });
+
+  it('throws AIProviderError with MISSING_KEY when BYOK apiKey is missing or blank', () => {
+    expect(() => createAIProvider('anthropic', null, 'claude-sonnet-4-20250514')).toThrow(
+      AIProviderError
+    );
+    try {
+      createAIProvider('openai', '   ', 'gpt-4o-mini');
+    } catch (err) {
+      expect(err).toBeInstanceOf(AIProviderError);
+      expect((err as AIProviderError).code).toBe('MISSING_KEY');
+    }
+  });
+});

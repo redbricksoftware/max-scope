@@ -1,4 +1,36 @@
-# Max-Scope
+<p align="center">
+  <img src="build/icon.png" width="120" alt="Max-Scope Logo" />
+</p>
+
+<h1 align="center">Max-Scope</h1>
+
+<p align="center">
+  A friendly desktop USB microscope app for kids (ages 6+) and teachers on macOS and Windows — 100% local, with optional BYOK AI discovery.
+</p>
+
+<p align="center">
+  <a href="https://github.com/redbricksoftware/max-scope/releases"><img src="https://img.shields.io/github/package-json/v/redbricksoftware/max-scope?color=0ea5e9&label=version" alt="Version" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/redbricksoftware/max-scope?color=22c55e" alt="License" /></a>
+  <a href="https://github.com/redbricksoftware/max-scope/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/redbricksoftware/max-scope/ci.yml?branch=main&label=build" alt="Build Status" /></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-64748b" alt="Platforms: macOS and Windows" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Electron-33-47848F?logo=electron&logoColor=white" alt="Electron 33" />
+  <img src="https://img.shields.io/badge/React-18-20232A?logo=react&logoColor=61DAFB" alt="React 18" />
+  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5" />
+  <img src="https://img.shields.io/badge/BYOK%20AI-Claude%20%7C%20Gemini%20%7C%20OpenAI-0d9488" alt="BYOK AI: Claude, Gemini, OpenAI" />
+  <img src="https://img.shields.io/badge/offline--first-100%25%20local-10b981" alt="Offline-first, 100% local" />
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#getting-started">Getting Started</a> ·
+  <a href="#architecture--local-storage">Architecture</a> ·
+  <a href="docs/SIGNING.md">Code Signing</a>
+</p>
+
+## Description
 
 A friendly desktop USB microscope app for kids (ages 6+) and teachers on **macOS** and **Windows**, built with Electron, React, TypeScript, Vite (`electron-vite`), and Tailwind CSS.
 
@@ -74,4 +106,4 @@ See [docs/SIGNING.md](docs/SIGNING.md) for macOS notarization and Windows Azure 
 
 ## License
 
-MIT © RedBrick Software, Inc.
+Max-Scope is [MIT licensed](LICENSE) © RedBrick Software, Inc.

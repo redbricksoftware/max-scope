@@ -1,0 +1,390 @@
+import { describe, expect, it } from 'vitest';
+import type { Specimen } from '@max-scope/core';
+import { STARTER_QUESTS } from '@max-scope/core';
+import type { FileSystemAdapter } from '../../apps/mobile/src/storage/adapters';
+import { MobileStorageProvider } from '../../apps/mobile/src/storage/mobile-storage';
+import { buildSpecimenShareText } from '../../apps/mobile/src/storage/share';
+
+function normalizeKey(uri: string): string {
+  return uri.replace(/\/+$/, '');
+}
+
+class InMemoryFileSystem implements FileSystemAdapter {
+  readonly files = new Map<string, string | Uint8Array>();
+  readonly dirs = new Set<string>();
+  failNextIndexWrite = false;
+  failNextMove = false;
+  deleteCalls: string[] = [];
+
+  async readText(uri: string): Promise<string | null> {
+    const val = this.files.get(normalizeKey(uri));
+    if (val === undefined) {
+      return null;
+    }
+    return typeof val === 'string' ? val : new TextDecoder().decode(val);
+  }
+
+  async writeText(uri: string, content: string): Promise<void> {
+    const key = normalizeKey(uri);
+    if (this.failNextIndexWrite && key.includes('max-scope-data.json')) {
+      this.failNextIndexWrite = false;
+      throw new Error('Disk full while writing workspace index');
+    }
+    this.files.set(key, content);
+  }
+
+  async writeBytes(uri: string, bytes: Uint8Array): Promise<void> {
+    this.files.set(normalizeKey(uri), new Uint8Array(bytes));
+  }
+
+  async readBytes(uri: string): Promise<Uint8Array | null> {
+    const val = this.files.get(normalizeKey(uri));
+    if (val === undefined) {
+      return null;
+    }
+    return typeof val === 'string' ? new TextEncoder().encode(val) : new Uint8Array(val);
+  }
+
+  async deleteFile(uri: string): Promise<void> {
+    const key = normalizeKey(uri);
+    this.deleteCalls.push(key);
+    this.files.delete(key);
+  }
+
+  async moveFile(fromUri: string, toUri: string): Promise<void> {
+    const fromKey = normalizeKey(fromUri);
+    const toKey = normalizeKey(toUri);
+    if (this.failNextMove) {
+      this.failNextMove = false;
+      throw new Error('Atomic rename failed');
+    }
+    const content = this.files.get(fromKey);
+    if (content === undefined) {
+      throw new Error(`Source missing: ${fromKey}`);
+    }
+    this.files.set(toKey, content);
+    this.files.delete(fromKey);
+  }
+
+  async ensureDir(dirUri: string): Promise<void> {
+    this.dirs.add(normalizeKey(dirUri));
+  }
+
+  async exists(uri: string): Promise<boolean> {
+    const key = normalizeKey(uri);
+    return this.files.has(key) || this.dirs.has(key);
+  }
+}
+
+const ROOT = 'file:///documents/max-scope';
+const INDEX_URI = `${ROOT}/max-scope-data.json`;
+
+describe('MobileStorageProvider', () => {
+  it('saves photo and video bytes under media/ and writes the index atomically', async () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    const photo = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3, 4]),
+      width: 1280,
+      height: 720,
+      title: 'Salt crystal',
+      notes: 'Shiny cubes',
+      questLink: { questId: 'kitchen-lab', stepId: 'kitchen-crystals' }
+    });
+
+    const video = await storage.saveVideo({
+      videoBytes: new Uint8Array([9, 8, 7]),
+      thumbnailBytes: new Uint8Array([5, 6]),
+      mimeType: 'video/mp4',
+      durationMs: 4200,
+      width: 1920,
+      height: 1080,
+      title: 'Moving paramecium'
+    });
+
+    expect(photo.type).toBe('photo');
+    expect(photo.fileName.endsWith('.jpg')).toBe(true);
+    expect(photo.questLinks).toEqual([{ questId: 'kitchen-lab', stepId: 'kitchen-crystals' }]);
+    expect(await fs.readBytes(storage.resolveMediaUri(photo.fileName))).toEqual(
+      new Uint8Array([1, 2, 3, 4])
+    );
+
+    expect(video.type).toBe('video');
+    expect(video.fileName.endsWith('.mp4')).toBe(true);
+    expect(video.thumbnailFileName?.endsWith('_thumb.jpg')).toBe(true);
+    expect(await fs.readBytes(storage.resolveMediaUri(video.fileName))).toEqual(
+      new Uint8Array([9, 8, 7])
+    );
+    expect(await fs.readBytes(storage.resolveMediaUri(video.thumbnailFileName!))).toEqual(
+      new Uint8Array([5, 6])
+    );
+
+    const rawIndex = await fs.readText(INDEX_URI);
+    expect(rawIndex).not.toBeNull();
+    const parsed = JSON.parse(rawIndex!);
+    expect(parsed.specimens).toHaveLength(2);
+
+    const info = await storage.getWorkspaceInfo();
+    expect(info.specimenCount).toBe(2);
+    expect(info.folderName).toBe('max-scope');
+  });
+
+  it('rejects path traversal in resolveMediaUri', () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    expect(() => storage.resolveMediaUri('../config.json')).toThrow();
+    expect(() => storage.resolveMediaUri('nested/file.jpg')).toThrow();
+    expect(() => storage.resolveMediaUri('a\\b.jpg')).toThrow();
+    expect(() => storage.resolveMediaUri('')).toThrow();
+  });
+
+  it('rolls back written media file when saving index fails', async () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+    fs.failNextIndexWrite = true;
+
+    await expect(
+      storage.savePhoto({
+        imageBytes: new Uint8Array([1, 2, 3]),
+        width: 100,
+        height: 100
+      })
+    ).rejects.toThrow('Disk full');
+
+    expect([...fs.files.keys()].filter((key) => key.endsWith('.jpg'))).toHaveLength(0);
+  });
+
+  it('lists, filters, updates, and searches specimens', async () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    const first = await storage.savePhoto({
+      imageBytes: new Uint8Array([1]),
+      width: 640,
+      height: 480,
+      title: 'Onion skin',
+      notes: 'Brick wall cells'
+    });
+    const second = await storage.saveVideo({
+      videoBytes: new Uint8Array([2]),
+      mimeType: 'video/quicktime',
+      durationMs: 1500,
+      width: 640,
+      height: 480,
+      title: 'Leaf vein',
+      notes: 'Green highways'
+    });
+
+    await storage.updateSpecimen(first.id, {
+      notes: 'Purple onion cells',
+      aiAnalysis: {
+        provider: 'anthropic',
+        model: 'claude-opus-5-6',
+        ageLevel: '10-13',
+        title: 'Red Onion Epidermis',
+        identification: 'Allium cepa epidermal cells',
+        confidence: 'high',
+        summary: 'Tiny rectangular plant cells lined up like bricks.',
+        coolFacts: ['Onion skin is only one cell thick!'],
+        lookCloser: ['Find the darker nuclei.'],
+        revealed: true,
+        analyzedAt: new Date().toISOString()
+      }
+    });
+
+    expect((await storage.listSpecimens({ type: 'photo' })).map((s) => s.id)).toEqual([first.id]);
+    expect((await storage.listSpecimens({ type: 'video' })).map((s) => s.id)).toEqual([second.id]);
+    expect((await storage.listSpecimens({ aiIdentifiedOnly: true })).map((s) => s.id)).toEqual([
+      first.id
+    ]);
+    expect((await storage.listSpecimens({ search: 'allium' })).map((s) => s.id)).toEqual([
+      first.id
+    ]);
+    expect((await storage.listSpecimens({ search: 'highways' })).map((s) => s.id)).toEqual([
+      second.id
+    ]);
+  });
+
+  it('enforces Guess-First spoiler guard in search, exportWorkspaceSummary, and buildSpecimenShareText', async () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    const saved = await storage.savePhoto({
+      imageBytes: new Uint8Array([7]),
+      width: 800,
+      height: 600,
+      title: 'Backyard find',
+      notes: 'Fuzzy yellow center'
+    });
+
+    const unrevealed = await storage.updateSpecimen(saved.id, {
+      aiAnalysis: {
+        provider: 'gemini',
+        model: 'gemini-3.8-flash',
+        ageLevel: '6-9',
+        title: 'Dandelion Pollen',
+        identification: 'Taraxacum officinale pollen grains',
+        confidence: 'high',
+        summary: 'Spiky golden spheres designed to hitch rides on bees.',
+        coolFacts: ['Bees carry pollen in leg baskets.'],
+        lookCloser: ['Count the tiny spikes.'],
+        revealed: false,
+        analyzedAt: new Date().toISOString()
+      }
+    });
+
+    // Search must not leak unrevealed AI title, identification, or summary.
+    expect(await storage.listSpecimens({ search: 'dandelion' })).toHaveLength(0);
+    expect(await storage.listSpecimens({ search: 'taraxacum' })).toHaveLength(0);
+    expect(await storage.listSpecimens({ search: 'spheres' })).toHaveLength(0);
+    // Searching own notes or "mystery" still matches.
+    expect((await storage.listSpecimens({ search: 'fuzzy' })).map((s) => s.id)).toEqual([saved.id]);
+    expect((await storage.listSpecimens({ search: 'mystery' })).map((s) => s.id)).toEqual([
+      saved.id
+    ]);
+
+    const hiddenShareText = buildSpecimenShareText(unrevealed);
+    expect(hiddenShareText).toContain('Mystery Specimen');
+    expect(hiddenShareText).not.toMatch(/dandelion/i);
+    expect(hiddenShareText).not.toMatch(/taraxacum/i);
+    expect(hiddenShareText).not.toMatch(/spheres/i);
+    expect(hiddenShareText).not.toMatch(/baskets/i);
+
+    const hiddenSummary = await storage.exportWorkspaceSummary();
+    expect(hiddenSummary.specimens[0].displayTitle).toBe('Mystery Specimen');
+    expect(hiddenSummary.specimens[0].revealed).toBe(false);
+    expect(JSON.stringify(hiddenSummary)).not.toMatch(/dandelion/i);
+
+    // Once revealed, details appear in share text and summary.
+    const revealed: Specimen = {
+      ...unrevealed,
+      aiAnalysis: { ...unrevealed.aiAnalysis!, revealed: true }
+    };
+    const revealedShareText = buildSpecimenShareText(revealed);
+    expect(revealedShareText).toContain('Dandelion Pollen');
+    expect(revealedShareText).toContain('Taraxacum officinale pollen grains');
+  });
+
+  it('backs up corrupted max-scope-data.json to .corrupt.bak and resets cleanly', async () => {
+    const fs = new InMemoryFileSystem();
+    const corrupted = '{not valid json!!!';
+    await fs.writeText(INDEX_URI, corrupted);
+
+    const storage = new MobileStorageProvider(ROOT, fs);
+    const specimens = await storage.listSpecimens();
+
+    expect(specimens).toEqual([]);
+    expect(await fs.readText(`${INDEX_URI}.corrupt.bak`)).toBe(corrupted);
+    const repaired = JSON.parse((await fs.readText(INDEX_URI))!);
+    expect(repaired).toEqual({
+      version: 1,
+      specimens: [],
+      customQuests: [],
+      questProgress: {}
+    });
+  });
+
+  it('persists index before unlinking media so delete failure leaves media intact', async () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    const video = await storage.saveVideo({
+      videoBytes: new Uint8Array([10, 20, 30]),
+      thumbnailBytes: new Uint8Array([40, 50]),
+      mimeType: 'video/mp4',
+      durationMs: 2000,
+      width: 640,
+      height: 480
+    });
+
+    const videoUri = storage.resolveMediaUri(video.fileName);
+    const thumbUri = storage.resolveMediaUri(video.thumbnailFileName!);
+
+    fs.failNextIndexWrite = true;
+    await expect(storage.deleteSpecimen(video.id)).rejects.toThrow('Disk full');
+
+    expect(await fs.exists(videoUri)).toBe(true);
+    expect(await fs.exists(thumbUri)).toBe(true);
+    expect(await storage.getSpecimen(video.id)).not.toBeNull();
+
+    // Retry succeeds and deletes both media files after index update.
+    await storage.deleteSpecimen(video.id);
+    expect(await storage.getSpecimen(video.id)).toBeNull();
+    expect(await fs.exists(videoUri)).toBe(false);
+    expect(await fs.exists(thumbUri)).toBe(false);
+  });
+
+  it('supports custom quest CRUD, progress tracking, and clears specimen links on delete', async () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    const initialQuests = await storage.listQuests();
+    expect(initialQuests).toHaveLength(STARTER_QUESTS.length);
+
+    const custom = await storage.createQuest({
+      title: 'Classroom Fabrics',
+      description: 'Compare uniform weaves.',
+      badgeEmoji: '🧶',
+      badgeLabel: 'Fiber Ace',
+      steps: [
+        { prompt: 'Look at denim threads', hint: 'Try blue jeans.' },
+        { prompt: 'Look at cotton jersey', hint: 'Try a t-shirt.' }
+      ]
+    });
+
+    expect(custom.builtIn).toBe(false);
+    expect(custom.steps).toHaveLength(2);
+
+    const updated = await storage.updateQuest(custom.id, {
+      title: 'Classroom Textiles',
+      description: 'Compare fabric weaves.',
+      badgeEmoji: '🧵',
+      badgeLabel: 'Textile Scout',
+      steps: custom.steps
+    });
+    expect(updated.title).toBe('Classroom Textiles');
+
+    const specimen = await storage.savePhoto({
+      imageBytes: new Uint8Array([3, 3, 3]),
+      width: 640,
+      height: 480
+    });
+
+    const stepId = updated.steps[0].id;
+    const afterFirst = await storage.setQuestStepComplete(custom.id, stepId, true, {
+      specimenId: specimen.id,
+      verifiedByAI: true
+    });
+    expect(afterFirst.completedStepCount).toBe(1);
+    expect(afterFirst.isComplete).toBe(false);
+    expect(afterFirst.progress[stepId].specimenId).toBe(specimen.id);
+    expect(afterFirst.progress[stepId].verifiedByAI).toBe(true);
+
+    // Deleting specimen removes dangling specimenId from quest progress.
+    await storage.deleteSpecimen(specimen.id);
+    const afterSpecimenDelete = (await storage.listQuests()).find((q) => q.id === custom.id)!;
+    expect(afterSpecimenDelete.progress[stepId].completed).toBe(true);
+    expect(afterSpecimenDelete.progress[stepId].specimenId).toBeUndefined();
+
+    // Completing second step finishes the quest.
+    const afterSecond = await storage.setQuestStepComplete(custom.id, updated.steps[1].id, true);
+    expect(afterSecond.isComplete).toBe(true);
+
+    // Built-in quests cannot be deleted or modified.
+    await expect(storage.deleteQuest(STARTER_QUESTS[0].id)).rejects.toThrow();
+    await expect(
+      storage.updateQuest(STARTER_QUESTS[0].id, {
+        title: 'Nope',
+        description: '',
+        badgeEmoji: '',
+        badgeLabel: '',
+        steps: []
+      })
+    ).rejects.toThrow();
+
+    await storage.deleteQuest(custom.id);
+    expect(await storage.listQuests()).toHaveLength(STARTER_QUESTS.length);
+  });
+});

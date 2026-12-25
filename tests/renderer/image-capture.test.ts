@@ -396,4 +396,143 @@ describe('useCamera', () => {
     await waitFor(() => expect(result.current.status).toBe('permission-denied'));
     expect(getUserMediaMock).not.toHaveBeenCalled();
   });
+
+  it('does not stop active tracks or restart getUserMedia on devicechange when selected camera remains present', async () => {
+    const initial = createMockStream(1280, 720);
+    getUserMediaMock.mockResolvedValueOnce(initial.stream);
+
+    const { result } = renderHook(() => useCamera());
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(getUserMediaMock).toHaveBeenCalledTimes(1);
+
+    // An unrelated device (or secondary camera) is added while cam-1 stays connected.
+    mockDevices = [
+      ...mockDevices,
+      { deviceId: 'cam-3', kind: 'videoinput', label: 'Document Camera' } as MediaDeviceInfo
+    ];
+
+    await act(async () => {
+      deviceChangeListeners.forEach((listener) => listener());
+    });
+
+    await waitFor(() => expect(result.current.devices).toHaveLength(3));
+    expect(initial.stop).not.toHaveBeenCalled();
+    expect(getUserMediaMock).toHaveBeenCalledTimes(1);
+    expect(result.current.stream).toBe(initial.stream);
+    expect(result.current.status).toBe('ready');
+  });
+
+  it('restarts stream cleanly when manual refreshDevices() is called', async () => {
+    const first = createMockStream(1280, 720);
+    const second = createMockStream(1280, 720);
+    getUserMediaMock.mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);
+
+    const { result } = renderHook(() => useCamera());
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    await act(async () => {
+      await result.current.refreshDevices();
+    });
+
+    await waitFor(() => expect(result.current.stream).toBe(second.stream));
+    expect(first.stop).toHaveBeenCalledTimes(1);
+    expect(getUserMediaMock).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe('ready');
+  });
+
+  it('invalidates in-flight startStream when refreshDevices transitions to no-camera', async () => {
+    let resolveSlowStream!: (stream: MediaStream) => void;
+    const slowMock = createMockStream(1280, 720);
+    getUserMediaMock.mockImplementationOnce(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveSlowStream = resolve;
+        })
+    );
+
+    const { result } = renderHook(() => useCamera());
+    await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(1));
+
+    // Camera is unplugged while getUserMedia is still pending.
+    mockDevices = [];
+    await act(async () => {
+      deviceChangeListeners.forEach((listener) => listener());
+    });
+    await waitFor(() => expect(result.current.status).toBe('no-camera'));
+
+    // Stale getUserMedia resolves after no-camera transition: must be stopped immediately.
+    await act(async () => {
+      resolveSlowStream(slowMock.stream);
+    });
+
+    expect(slowMock.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe('no-camera');
+    expect(result.current.stream).toBeNull();
+  });
+
+  it('invalidates in-flight startStream when refreshDevices hits permission-denied or error', async () => {
+    let resolveSlowStream!: (stream: MediaStream) => void;
+    const slowMock = createMockStream(1280, 720);
+    getUserMediaMock.mockImplementationOnce(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveSlowStream = resolve;
+        })
+    );
+
+    const { result } = renderHook(() => useCamera());
+    await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(1));
+
+    // Permission is revoked while getUserMedia is still pending (devices stays non-empty).
+    requestCameraPermissionMock.mockResolvedValueOnce(false);
+    await act(async () => {
+      await result.current.refreshDevices();
+    });
+    await waitFor(() => expect(result.current.status).toBe('permission-denied'));
+
+    // Stale getUserMedia resolves after permission-denied: must be stopped and must not overwrite status.
+    await act(async () => {
+      resolveSlowStream(slowMock.stream);
+    });
+
+    expect(slowMock.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe('permission-denied');
+    expect(result.current.stream).toBeNull();
+  });
+
+  it('discards stale refreshDevices completions when a newer refresh supersedes it', async () => {
+    let resolveFirstEnum!: (devices: MediaDeviceInfo[]) => void;
+    const firstStream = createMockStream(1280, 720);
+    getUserMediaMock.mockResolvedValueOnce(firstStream.stream);
+
+    enumerateDevicesMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<MediaDeviceInfo[]>((resolve) => {
+            resolveFirstEnum = resolve;
+          })
+      )
+      .mockResolvedValueOnce([
+        { deviceId: 'cam-new', kind: 'videoinput', label: 'New USB Scope' } as MediaDeviceInfo
+      ]);
+
+    const { result } = renderHook(() => useCamera());
+    await waitFor(() => expect(enumerateDevicesMock).toHaveBeenCalledTimes(1));
+
+    // Trigger a second refresh while the first enumerateDevices is still pending.
+    await act(async () => {
+      await result.current.refreshDevices();
+    });
+    await waitFor(() => expect(result.current.selectedDeviceId).toBe('cam-new'));
+
+    // Now the stale first enumerateDevices resolves with old device list; must be ignored.
+    await act(async () => {
+      resolveFirstEnum([
+        { deviceId: 'cam-old', kind: 'videoinput', label: 'Old Scope' } as MediaDeviceInfo
+      ]);
+    });
+
+    expect(result.current.selectedDeviceId).toBe('cam-new');
+    expect(result.current.devices).toEqual([{ deviceId: 'cam-new', label: 'New USB Scope' }]);
+  });
 });

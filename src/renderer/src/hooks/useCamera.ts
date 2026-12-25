@@ -127,7 +127,14 @@ export function useCamera(): UseCameraResult {
   const videoRef = useRef<HTMLVideoElement>(null);
   const activeStreamRef = useRef<MediaStream | null>(null);
   const streamRequestIdRef = useRef<number>(0);
+  const refreshRequestIdRef = useRef<number>(0);
+  const selectedDeviceIdRef = useRef<string>('');
   const mountedRef = useRef<boolean>(true);
+
+  const selectDevice = useCallback((deviceId: string) => {
+    selectedDeviceIdRef.current = deviceId;
+    setSelectedDeviceId(deviceId);
+  }, []);
 
   const clearActiveStream = useCallback(() => {
     stopMediaStream(activeStreamRef.current);
@@ -139,94 +146,118 @@ export function useCamera(): UseCameraResult {
     setActiveResolution(null);
   }, []);
 
-  const refreshDevices = useCallback(async () => {
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.enumerateDevices !== 'function' ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function'
-    ) {
-      clearActiveStream();
-      setDevices([]);
-      setSelectedDeviceId('');
-      setPermissionGranted(false);
-      setStatus('no-camera');
-      setErrorMessage('Camera APIs are unavailable in this environment.');
-      return;
-    }
+  const invalidateAndClearStream = useCallback(() => {
+    streamRequestIdRef.current += 1;
+    clearActiveStream();
+  }, [clearActiveStream]);
 
-    try {
-      if (typeof window !== 'undefined' && window.maxScope?.requestCameraPermission) {
-        const allowed = await window.maxScope.requestCameraPermission();
-        if (!mountedRef.current) return;
-        if (!allowed) {
-          clearActiveStream();
-          setPermissionGranted(false);
-          setStatus('permission-denied');
-          setErrorMessage(
-            'Camera permission was denied. Enable camera access for Max-Scope in System Settings and click Refresh.'
-          );
-          return;
-        }
-      }
+  const refreshDevicesInternal = useCallback(
+    async (opts: { forceRestart?: boolean } = {}) => {
+      const refreshId = ++refreshRequestIdRef.current;
+      const isStale = () => !mountedRef.current || refreshId !== refreshRequestIdRef.current;
 
-      const allDevices = await navigator.mediaDevices.enumerateDevices();
-      if (!mountedRef.current) return;
-
-      const videoInputs = allDevices
-        .filter((device) => device.kind === 'videoinput')
-        .map((device, index) => ({
-          deviceId: device.deviceId,
-          label: device.label?.trim() || `Camera ${index + 1}`
-        }));
-
-      setDevices(videoInputs);
-
-      if (videoInputs.length === 0) {
-        clearActiveStream();
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.enumerateDevices !== 'function' ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        invalidateAndClearStream();
+        selectedDeviceIdRef.current = '';
+        setDevices([]);
         setSelectedDeviceId('');
-        setPermissionGranted(true);
+        setPermissionGranted(false);
         setStatus('no-camera');
-        setErrorMessage('No camera detected. Plug in your USB microscope or webcam and click Refresh.');
+        setErrorMessage('Camera APIs are unavailable in this environment.');
         return;
       }
 
-      setPermissionGranted(true);
-      setSelectedDeviceId((prev) => {
-        if (prev && videoInputs.some((d) => d.deviceId === prev)) {
-          return prev;
+      try {
+        if (typeof window !== 'undefined' && window.maxScope?.requestCameraPermission) {
+          const allowed = await window.maxScope.requestCameraPermission();
+          if (isStale()) return;
+          if (!allowed) {
+            invalidateAndClearStream();
+            setPermissionGranted(false);
+            setStatus('permission-denied');
+            setErrorMessage(
+              'Camera permission was denied. Enable camera access for Max-Scope in System Settings and click Refresh.'
+            );
+            return;
+          }
         }
-        return videoInputs[0].deviceId;
-      });
-      setStreamNonce((n) => n + 1);
-    } catch (err) {
-      if (!mountedRef.current) return;
-      clearActiveStream();
-      const mapped = mapCameraError(err);
-      setStatus(mapped.status);
-      setErrorMessage(mapped.message);
-    }
-  }, [clearActiveStream]);
+
+        const allDevices = await navigator.mediaDevices.enumerateDevices();
+        if (isStale()) return;
+
+        const videoInputs = allDevices
+          .filter((device) => device.kind === 'videoinput')
+          .map((device, index) => ({
+            deviceId: device.deviceId,
+            label: device.label?.trim() || `Camera ${index + 1}`
+          }));
+
+        setDevices(videoInputs);
+
+        if (videoInputs.length === 0) {
+          invalidateAndClearStream();
+          selectedDeviceIdRef.current = '';
+          setSelectedDeviceId('');
+          setPermissionGranted(true);
+          setStatus('no-camera');
+          setErrorMessage('No camera detected. Plug in your USB microscope or webcam and click Refresh.');
+          return;
+        }
+
+        const currentSelected = selectedDeviceIdRef.current;
+        const stillPresent = Boolean(
+          currentSelected && videoInputs.some((d) => d.deviceId === currentSelected)
+        );
+        const nextDeviceId = stillPresent ? currentSelected : videoInputs[0].deviceId;
+        const deviceChanged = nextDeviceId !== currentSelected;
+
+        selectedDeviceIdRef.current = nextDeviceId;
+        setPermissionGranted(true);
+        setSelectedDeviceId(nextDeviceId);
+
+        if (opts.forceRestart || (!deviceChanged && activeStreamRef.current === null)) {
+          setStreamNonce((n) => n + 1);
+        }
+      } catch (err) {
+        if (isStale()) return;
+        invalidateAndClearStream();
+        const mapped = mapCameraError(err);
+        setStatus(mapped.status);
+        setErrorMessage(mapped.message);
+      }
+    },
+    [invalidateAndClearStream]
+  );
+
+  const refreshDevices = useCallback(async () => {
+    await refreshDevicesInternal({ forceRestart: true });
+  }, [refreshDevicesInternal]);
 
   useEffect(() => {
     mountedRef.current = true;
-    void refreshDevices();
+    void refreshDevicesInternal({ forceRestart: false });
 
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     const handleDeviceChange = () => {
-      void refreshDevices();
+      void refreshDevicesInternal({ forceRestart: false });
     };
 
     mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
 
     return () => {
       mountedRef.current = false;
+      refreshRequestIdRef.current += 1;
       streamRequestIdRef.current += 1;
       mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       stopMediaStream(activeStreamRef.current);
       activeStreamRef.current = null;
     };
-  }, [refreshDevices]);
+  }, [refreshDevicesInternal]);
 
   const hasDevices = devices.length > 0;
 
@@ -335,7 +366,7 @@ export function useCamera(): UseCameraResult {
   return {
     devices,
     selectedDeviceId,
-    setSelectedDeviceId,
+    setSelectedDeviceId: selectDevice,
     resolutionPreset,
     setResolutionPreset,
     activeResolution,

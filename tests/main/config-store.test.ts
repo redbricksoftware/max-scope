@@ -104,6 +104,38 @@ describe('ConfigStore', () => {
     expect((await store.getSettingsView()).apiKeys.anthropic).toEqual({ configured: false });
   });
 
+  it('omits last4 when a saved API key is shorter than 8 characters or config has short last4', async () => {
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+
+    await store.setApiKey('openai', 'abcd');
+    await store.setApiKey('gemini', '1234567');
+
+    const rawDisk = await readFile(join(userDataDir, 'config.json'), 'utf8');
+    expect(rawDisk).not.toContain('abcd');
+    expect(rawDisk).not.toContain('1234567');
+
+    const view = await store.getSettingsView();
+    expect(view.apiKeys.openai).toEqual({ configured: true });
+    expect('last4' in view.apiKeys.openai).toBe(false);
+    expect(view.apiKeys.gemini).toEqual({ configured: true });
+    expect('last4' in view.apiKeys.gemini).toBe(false);
+    expect(await store.getDecryptedApiKey('openai')).toBe('abcd');
+
+    // Also strip invalid short last4 from persisted config on load
+    const parsed = JSON.parse(rawDisk) as {
+      encryptedKeys: Record<string, { ciphertext: string; last4?: string }>;
+    };
+    parsed.encryptedKeys.openai.last4 = 'abcd';
+    parsed.encryptedKeys.gemini.last4 = 'ab';
+    await writeFile(join(userDataDir, 'config.json'), JSON.stringify(parsed), 'utf8');
+
+    const reloaded = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+    const reloadedView = await reloaded.getSettingsView();
+    expect(reloadedView.apiKeys.openai).toEqual({ configured: true, last4: 'abcd' });
+    expect(reloadedView.apiKeys.gemini).toEqual({ configured: true });
+    expect('last4' in reloadedView.apiKeys.gemini).toBe(false);
+  });
+
   it('refuses to store API keys when SecretCipher is unavailable or key is empty', async () => {
     const unavailableStore = new ConfigStore(
       userDataDir,
@@ -141,6 +173,20 @@ describe('ConfigStore', () => {
 
     await store.disablePin('1234');
     expect(await store.isPinEnabled()).toBe(false);
+    expect(await store.verifyPin('1234')).toBe(false);
+  });
+
+  it('serializes disablePin against concurrent setPin so old PIN cannot wipe new PIN', async () => {
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+    await store.setPin('1234');
+
+    const setPromise = store.setPin('9999');
+    const disablePromise = store.disablePin('1234');
+
+    await setPromise;
+    await expect(disablePromise).rejects.toThrow(PinRequiredError);
+    expect(await store.isPinEnabled()).toBe(true);
+    expect(await store.verifyPin('9999')).toBe(true);
     expect(await store.verifyPin('1234')).toBe(false);
   });
 

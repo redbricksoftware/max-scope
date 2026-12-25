@@ -16,6 +16,7 @@ const CONFIG_VERSION = 1;
 const PIN_REGEX = /^\d{4}$/;
 const PIN_SALT_BYTES = 16;
 const PIN_KEY_LEN = 64;
+const MIN_KEY_LENGTH_FOR_LAST4 = 8;
 
 const VALID_AGE_LEVELS = new Set<AgeLevel>(['6-9', '10-13', '14+']);
 const VALID_PROVIDERS: readonly BYOKProviderKind[] = ['anthropic', 'gemini', 'openai'];
@@ -41,7 +42,7 @@ export interface SafeStorageLike {
 
 interface StoredEncryptedKey {
   ciphertext: string;
-  last4: string;
+  last4?: string;
 }
 
 interface StoredPin {
@@ -148,6 +149,23 @@ function hashPinWithSalt(pin: string, salt: Buffer): Buffer {
   return scryptSync(pin, salt, PIN_KEY_LEN);
 }
 
+function verifyStoredPin(pin: string, storedPin?: StoredPin): boolean {
+  if (!PIN_REGEX.test(pin) || !storedPin) {
+    return false;
+  }
+  try {
+    const salt = Buffer.from(storedPin.salt, 'hex');
+    const expected = Buffer.from(storedPin.hash, 'hex');
+    if (salt.length === 0 || expected.length === 0) {
+      return false;
+    }
+    const actual = hashPinWithSalt(pin, salt);
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Manages global app settings, encrypted BYOK API keys, and optional 4-digit
  * Parent/Teacher PIN lock in Electron's `userData` directory.
@@ -224,9 +242,9 @@ export class ConfigStore {
       throw new Error('OS secure storage is unavailable; cannot save API key securely.');
     }
     const ciphertext = this.cipher.encrypt(trimmed);
-    const last4 = trimmed.slice(-4);
+    const last4 = trimmed.length >= MIN_KEY_LENGTH_FOR_LAST4 ? trimmed.slice(-4) : undefined;
     return this.updateConfig((config) => {
-      config.encryptedKeys[kind] = { ciphertext, last4 };
+      config.encryptedKeys[kind] = last4 ? { ciphertext, last4 } : { ciphertext };
     });
   }
 
@@ -270,34 +288,20 @@ export class ConfigStore {
       return false;
     }
     const config = await this.readConfig();
-    if (!config.pin) {
-      return false;
-    }
-    try {
-      const salt = Buffer.from(config.pin.salt, 'hex');
-      const expected = Buffer.from(config.pin.hash, 'hex');
-      if (salt.length === 0 || expected.length === 0) {
-        return false;
-      }
-      const actual = hashPinWithSalt(pin, salt);
-      return actual.length === expected.length && timingSafeEqual(actual, expected);
-    } catch {
-      return false;
-    }
+    return verifyStoredPin(pin, config.pin);
   }
 
   /** Disables the PIN lock after verifying `currentPin`; throws `PinRequiredError` on mismatch. */
   async disablePin(currentPin: string): Promise<AppSettingsView> {
-    const enabled = await this.isPinEnabled();
-    if (!enabled) {
-      return this.getSettingsView();
-    }
-    const valid = await this.verifyPin(currentPin);
-    if (!valid) {
-      throw new PinRequiredError('Incorrect Parent/Teacher PIN.');
-    }
     return this.updateConfig((config) => {
+      if (!config.pin) {
+        return false;
+      }
+      if (!verifyStoredPin(currentPin, config.pin)) {
+        throw new PinRequiredError('Incorrect Parent/Teacher PIN.');
+      }
       delete config.pin;
+      return true;
     });
   }
 
@@ -363,16 +367,12 @@ export class ConfigStore {
     if (isRecord(raw.encryptedKeys)) {
       for (const provider of VALID_PROVIDERS) {
         const entry = raw.encryptedKeys[provider];
-        if (
-          isRecord(entry) &&
-          typeof entry.ciphertext === 'string' &&
-          entry.ciphertext.length > 0 &&
-          typeof entry.last4 === 'string'
-        ) {
-          encryptedKeys[provider] = {
-            ciphertext: entry.ciphertext,
-            last4: entry.last4
-          };
+        if (isRecord(entry) && typeof entry.ciphertext === 'string' && entry.ciphertext.length > 0) {
+          const validLast4 =
+            typeof entry.last4 === 'string' && entry.last4.length === 4 ? entry.last4 : undefined;
+          encryptedKeys[provider] = validLast4
+            ? { ciphertext: entry.ciphertext, last4: validLast4 }
+            : { ciphertext: entry.ciphertext };
         }
       }
     }
@@ -419,12 +419,16 @@ export class ConfigStore {
     await rename(tmpPath, this.configFilePath);
   }
 
-  private async updateConfig(mutator: (config: PersistedConfig) => void): Promise<AppSettingsView> {
+  private async updateConfig(
+    mutator: (config: PersistedConfig) => boolean | void
+  ): Promise<AppSettingsView> {
     let resultView: AppSettingsView | undefined;
     const run = this.writeQueue.then(async () => {
       const config = await this.readConfig();
-      mutator(config);
-      await this.writeConfig(config);
+      const shouldWrite = mutator(config) !== false;
+      if (shouldWrite) {
+        await this.writeConfig(config);
+      }
       resultView = this.toSettingsView(config);
     });
     // Keep queue alive even if a single mutation rejects.
@@ -437,7 +441,14 @@ export class ConfigStore {
     const apiKeys = {} as Record<BYOKProviderKind, ApiKeyStatus>;
     for (const provider of VALID_PROVIDERS) {
       const entry = config.encryptedKeys[provider];
-      apiKeys[provider] = entry ? { configured: true, last4: entry.last4 } : { configured: false };
+      if (!entry) {
+        apiKeys[provider] = { configured: false };
+      } else {
+        apiKeys[provider] =
+          entry.last4 && entry.last4.length === 4
+            ? { configured: true, last4: entry.last4 }
+            : { configured: true };
+      }
     }
 
     return {

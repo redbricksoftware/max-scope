@@ -2,6 +2,15 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  esbuild: {
+    tsconfigRaw: JSON.stringify({
+      compilerOptions: {
+        target: 'ES2022',
+        jsx: 'react-jsx',
+        useDefineForClassFields: true
+      }
+    })
+  },
   resolve: {
     alias: {
       '@max-scope/core': resolve('packages/core/src'),

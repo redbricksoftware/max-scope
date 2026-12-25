@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "Max-Scope",
+    "slug": "max-scope",
+    "version": "0.2.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "scheme": "maxscope",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F8FAFC"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.maxscope.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Max-Scope uses the camera so you can view specimens and capture photos or videos in your Field Notebook.",
+        "NSPhotoLibraryUsageDescription": "Max-Scope accesses your photo library so you can import specimen images and save captures.",
+        "NSPhotoLibraryAddUsageDescription": "Max-Scope saves captured specimen photos and videos to your photo library when you export them.",
+        "NSMicrophoneUsageDescription": "Max-Scope uses the microphone when you record specimen videos with sound."
+      }
+    },
+    "android": {
+      "package": "com.maxscope.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F8FAFC"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Max-Scope to use your camera to observe specimens.",
+          "microphonePermission": "Allow Max-Scope to use your microphone when recording specimen videos.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Max-Scope to import specimen photos from your photo library."
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}

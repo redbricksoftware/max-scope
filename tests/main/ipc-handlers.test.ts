@@ -366,4 +366,81 @@ describe('registerIpcHandlers', () => {
     await ipcMain.invoke(IPC_CHANNELS.SYSTEM_SHOW_ITEM_IN_FOLDER, saved.id);
     expect(shell.showItemInFolder).toHaveBeenCalledWith(storage.resolveMediaPath(saved.fileName));
   });
+
+  it('does not leak unrevealed Guess-First AI analysis in followUpChat', async () => {
+    await configStore.setActiveProvider('openai');
+    await configStore.setApiKey('openai', 'sk-test-openai-8888');
+    setup();
+
+    const saved = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3]),
+      width: 640,
+      height: 480,
+      notes: 'Looks shiny and bumpy.'
+    });
+
+    await storage.updateSpecimen(saved.id, {
+      aiAnalysis: {
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        ageLevel: '10-13',
+        title: 'Secret Monarch Wing Scale',
+        identification: 'Lepidoptera wing scale',
+        confidence: 'high',
+        summary: 'Overlapping orange butterfly scales.',
+        coolFacts: [],
+        lookCloser: [],
+        revealed: false,
+        analyzedAt: new Date().toISOString()
+      }
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Look at the color pattern closely!' } }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const updatedUnrevealed = await ipcMain.invoke<Specimen>(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, {
+      specimenId: saved.id,
+      question: 'Is it alive?'
+    });
+
+    const unrevealedBody = String((fetchMock.mock.calls[0][1] as RequestInit).body);
+    expect(unrevealedBody).not.toContain('Secret Monarch Wing Scale');
+    expect(unrevealedBody).not.toContain('Lepidoptera wing scale');
+    expect(unrevealedBody).not.toContain('Overlapping orange butterfly scales.');
+    expect(unrevealedBody).toContain('Mystery Specimen');
+    expect(unrevealedBody).toContain('Looks shiny and bumpy.');
+    expect(updatedUnrevealed.chatHistory).toHaveLength(2);
+
+    // Once revealed, follow-up chat receives the AI title and summary.
+    await storage.updateSpecimen(saved.id, {
+      aiAnalysis: {
+        ...updatedUnrevealed.aiAnalysis!,
+        revealed: true
+      }
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Yes, those tiny scales overlap like roof tiles!' } }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    await ipcMain.invoke<Specimen>(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, {
+      specimenId: saved.id,
+      question: 'How do the scales sit together?'
+    });
+
+    const revealedBody = String((fetchMock.mock.calls[1][1] as RequestInit).body);
+    expect(revealedBody).toContain('Secret Monarch Wing Scale');
+    expect(revealedBody).toContain('Overlapping orange butterfly scales.');
+  });
 });

@@ -338,10 +338,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     const provider = createAIProvider(providerKind, apiKey, settings.models[providerKind], fetchImpl);
 
     const ageLevel = payload.ageLevel ?? settings.ageLevel;
-    const specimenTitle =
-      specimen.aiAnalysis?.title || specimen.title || 'Microscope Specimen';
-    const analysisSummary =
-      specimen.aiAnalysis?.summary || specimen.notes || 'Observed under the microscope.';
+    const isRevealed = specimen.aiAnalysis?.revealed === true;
+    const specimenTitle = isRevealed
+      ? specimen.title.trim() || specimen.aiAnalysis!.title
+      : specimen.title.trim() || 'Mystery Specimen';
+    const analysisSummary = isRevealed
+      ? specimen.aiAnalysis!.summary
+      : specimen.notes.trim() || 'Observed under the microscope.';
 
     const question = payload.question.trim();
     const response = await provider.followUpChat({

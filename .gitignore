@@ -19,6 +19,7 @@ pnpm-debug.log*
 .vite/
 .cache/
 coverage/
+eval-report*.json
 
 # Environment & signing secrets
 .env

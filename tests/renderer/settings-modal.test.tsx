@@ -345,7 +345,7 @@ describe('SettingsModal', () => {
 
   it('supports model override, folder switching, and PIN enable', async () => {
     const updatedModel = makeSettings({
-      models: { ...DEFAULT_MODELS, anthropic: 'claude-3-7-sonnet-latest' }
+      models: { ...DEFAULT_MODELS, anthropic: 'claude-sonnet-5-6' }
     });
     const enabledPin = makeSettings({ pinEnabled: true });
     mocks.updateSettings.mockResolvedValue(updatedModel);
@@ -375,12 +375,12 @@ describe('SettingsModal', () => {
     );
 
     fireEvent.change(screen.getByLabelText('Anthropic Model'), {
-      target: { value: 'claude-3-7-sonnet-latest' }
+      target: { value: 'claude-sonnet-5-6' }
     });
 
     await waitFor(() => {
       expect(mocks.updateSettings).toHaveBeenCalledWith(
-        { models: { anthropic: 'claude-3-7-sonnet-latest' } },
+        { models: { anthropic: 'claude-sonnet-5-6' } },
         undefined
       );
     });

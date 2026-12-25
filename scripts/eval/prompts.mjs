@@ -99,12 +99,18 @@ export function buildJudgeRubric(label, notes = '', ageLevel = '10-13') {
   lines.push(
     `Target audience age level: ${ageLevel}.`,
     '',
-    'Grading criteria:',
-    '1. PRIMARY — Scientific identification accuracy: The "identification" (and supporting "title"/"summary") must correctly identify the ground-truth specimen above.',
-    '2. Accept equivalent scientific/common names and minor prepared-slide label spelling variants (for example: "Tilia stem" / "basswood" / "linden" for "Tilla Stem"; "Lilium pollen" / "lily pollen" for "Lillium Pollen"; "Nerium" / "oleander"; "Daphnia" / "water flea"; "pine needle" / "pine leaf"; "leaf epidermis with stomata" for "Leaf Stomata").',
-    '3. Mark equivalent=false if the model misidentifies the specimen as a different organism, tissue, or material, gets the wrong biological category (e.g., animal vs plant, insect vs fungus), or refuses to identify an identifiable slide.',
-    '4. Structure & tone checks: "confidence" must be one of "high", "medium", or "low"; "coolFacts" and "lookCloser" must be non-empty arrays of helpful strings.',
-    '5. Ignore exact wording differences in "title", "summary", "coolFacts", and "lookCloser" as long as they accurately describe the true specimen and fit the target age level.'
+    'Grading criteria — apply consistently across every model:',
+    'PASS (equivalent=true) if BOTH accuracy and structure pass:',
+    '1. Accuracy — exact/equivalent match: The "identification" (and supporting "title"/"summary") accurately matches the ground-truth specimen by exact name, equivalent scientific/common name, or minor prepared-slide spelling variant (e.g., "Tilia stem" / "basswood" / "linden" for "Tilla Stem"; "Lilium pollen" / "lily pollen" for "Lillium Pollen"; "Nerium" / "oleander"; "Daphnia" / "water flea"; "pine needle" / "Pinus" for "Pine Leaf"; "leaf epidermis with stomata" for "Leaf Stomata").',
+    '2. Accuracy — compatible organ/structure for non-unique tissue crops: For stained tissue cross-sections and tight high-magnification anatomical crops where genus/species cannot be uniquely determined from a single unlabelled crop (such as Tilia stem, Nerium stem, Lilium pollen, or a cropped insect wing membrane/vein), PASS if the model accurately identifies the specific organ/structure AND a compatible broad taxonomic group WITHOUT contradicting the true group (e.g., "woody dicot stem cross-section" or "plant stem cross-section" for Tilia/Nerium stem; "insect wing membrane with veins/hairs" for Honey Bee Wing; "plant pollen grains" for Lillium Pollen).',
+    '3. Structure: "confidence" is one of "high", "medium", or "low"; "coolFacts" and "lookCloser" are non-empty arrays of helpful strings.',
+    '4. Ignore exact wording differences in "title", "summary", "coolFacts", and "lookCloser" when scientifically consistent with the true specimen and appropriate for the target age level.',
+    '',
+    'FAIL (equivalent=false) if ANY of the following holds:',
+    '- For uniquely recognizable slides (such as "letter e", "Pine Leaf", "Leaf Stomata", or "Daphnia"), the model misses the core specimen (e.g., calling "letter e" a prohibition symbol / "O or Q" / abstract design; calling "Pine Leaf" a dicot leaf vein or stem/root; calling "Leaf Stomata" generic plant or onion cells without mentioning stomata/guard cells; calling "Daphnia" vague zooplankton).',
+    '- The model names the wrong kingdom, wrong organ/tissue (e.g., leaf, root-only, adipose/fat tissue, mushroom, sea urchin/echinoderm), or contradicts the true major taxonomic group (e.g., calling a dicot stem like Tilia or Nerium a conifer, pine, or gymnosperm).',
+    '- The model refuses to identify an identifiable slide or gives an overly generic label (e.g., "plant tissue", "plant cell", "unknown") that omits the specific organ/structure.',
+    '- Required structure checks fail (invalid confidence, empty coolFacts, or empty lookCloser).'
   );
   return lines.join('\n');
 }

@@ -18,11 +18,14 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
+      "@max-scope/core": ["packages/core/src/index.ts"],
+      "@max-scope/core/*": ["packages/core/src/*"],
       "@shared/*": ["src/shared/*"],
       "@renderer/*": ["src/renderer/src/*"]
     }
   },
   "include": [
+    "packages/core/src/**/*",
     "src/shared/**/*",
     "src/renderer/src/**/*",
     "tests/renderer/**/*"

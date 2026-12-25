@@ -7,6 +7,7 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
+        '@max-scope/core': resolve('packages/core/src'),
         '@shared': resolve('src/shared'),
         '@main': resolve('src/main')
       }
@@ -16,6 +17,7 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
+        '@max-scope/core': resolve('packages/core/src'),
         '@shared': resolve('src/shared')
       }
     }
@@ -23,6 +25,7 @@ export default defineConfig({
   renderer: {
     resolve: {
       alias: {
+        '@max-scope/core': resolve('packages/core/src'),
         '@shared': resolve('src/shared'),
         '@renderer': resolve('src/renderer/src')
       }

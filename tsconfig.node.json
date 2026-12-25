@@ -18,6 +18,8 @@
     "types": ["node"],
     "baseUrl": ".",
     "paths": {
+      "@max-scope/core": ["packages/core/src/index.ts"],
+      "@max-scope/core/*": ["packages/core/src/*"],
       "@shared/*": ["src/shared/*"],
       "@main/*": ["src/main/*"]
     }
@@ -25,9 +27,11 @@
   "include": [
     "electron.vite.config.ts",
     "vitest.config.ts",
+    "packages/core/src/**/*",
     "src/shared/**/*",
     "src/main/**/*",
     "src/preload/**/*",
+    "tests/core/**/*",
     "tests/shared/**/*",
     "tests/main/**/*"
   ]

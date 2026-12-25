@@ -1,0 +1,9 @@
+{
+  "platforms": ["ios", "android"],
+  "ios": {
+    "modules": ["UsbMicroscopeModule"]
+  },
+  "android": {
+    "modules": ["com.maxscope.usbmicroscope.UsbMicroscopeModule"]
+  }
+}

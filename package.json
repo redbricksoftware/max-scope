@@ -21,7 +21,11 @@
     "package:win:unsigned": "WINDOWS_SIGNING=off electron-vite build && WINDOWS_SIGNING=off electron-builder --win",
     "release:mac": "bash scripts/release-mac.sh",
     "release:mac:unsigned": "bash scripts/release-mac.sh --unsigned",
-    "icons:build": "node scripts/generate-icons.mjs"
+    "icons:build": "node scripts/generate-icons.mjs",
+    "eval:models": "node scripts/eval/cli.mjs models",
+    "eval:sync": "node scripts/eval/cli.mjs sync",
+    "eval:run": "node scripts/eval/cli.mjs run",
+    "eval:summary": "node scripts/eval/cli.mjs summary"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "6.9.1",

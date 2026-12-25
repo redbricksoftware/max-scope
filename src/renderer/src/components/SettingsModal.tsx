@@ -133,9 +133,8 @@ export function SettingsModal({
     message: string;
   } | null>(null);
 
-  const aiSectionRef = useRef<HTMLElement | null>(null);
-  const storageSectionRef = useRef<HTMLElement | null>(null);
-  const securitySectionRef = useRef<HTMLElement | null>(null);
+  const [activeSection, setActiveSection] = useState<SettingsSection>(initialSection);
+
   const wasOpenRef = useRef(false);
 
   const lockIfOpen = useCallback(() => {
@@ -168,13 +167,14 @@ export function SettingsModal({
     }
 
     wasOpenRef.current = true;
+    setActiveSection(initialSection);
     setSelectedProvider(settings.activeProvider);
     setModelDrafts({
       anthropic: settings.models.anthropic,
       gemini: settings.models.gemini,
       openai: settings.models.openai
     });
-  }, [isOpen, lockIfOpen]);
+  }, [isOpen, initialSection, lockIfOpen]);
 
   // Ensure main-process settings re-lock if the modal unmounts while open.
   useEffect(() => {
@@ -207,21 +207,6 @@ export function SettingsModal({
   }, [isOpen, handleClose]);
 
   const isLocked = settings.pinEnabled && unlockedPin === null;
-
-  useEffect(() => {
-    if (!isOpen || isLocked) {
-      return;
-    }
-    const target =
-      initialSection === 'storage'
-        ? storageSectionRef.current
-        : initialSection === 'security'
-          ? securitySectionRef.current
-          : aiSectionRef.current;
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, [isOpen, isLocked, initialSection]);
 
   if (!isOpen) {
     return null;
@@ -281,6 +266,7 @@ export function SettingsModal({
       setShowResetConfirm(false);
       setApiKeyDrafts({ anthropic: '', gemini: '', openai: '' });
       setAiStatus(null);
+      setActiveSection('security');
       setSecurityStatus({
         kind: 'success',
         message: 'PIN removed and all saved API keys have been cleared.'
@@ -526,16 +512,6 @@ export function SettingsModal({
     }
   };
 
-  const scrollToSection = (section: SettingsSection) => {
-    const ref =
-      section === 'storage'
-        ? storageSectionRef
-        : section === 'security'
-          ? securitySectionRef
-          : aiSectionRef;
-    ref.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
@@ -680,43 +656,57 @@ export function SettingsModal({
           </div>
         ) : (
           <>
-            {/* Quick-jump section bar */}
-            <div className="flex items-center gap-2 border-b border-lab-border bg-slate-50 px-6 py-2">
-              <button
-                type="button"
-                onClick={() => scrollToSection('ai')}
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-white hover:text-lab-teal"
-              >
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                AI Provider
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('storage')}
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-white hover:text-lab-teal"
-              >
-                <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
-                Storage
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('security')}
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-white hover:text-lab-teal"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                Parent/Teacher Lock
-              </button>
+            {/* Section tabs */}
+            <div
+              role="tablist"
+              aria-label="Settings sections"
+              className="flex items-center gap-1 border-b border-lab-border bg-slate-50 px-6 pt-2"
+            >
+              {(
+                [
+                  { id: 'ai', label: 'AI Provider', Icon: KeyRound },
+                  { id: 'storage', label: 'Storage', Icon: HardDrive },
+                  { id: 'security', label: 'Parent/Teacher Lock', Icon: ShieldCheck }
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const selected = activeSection === id;
+                return (
+                  <button
+                    key={id}
+                    id={`settings-tab-${id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={`settings-panel-${id}`}
+                    onClick={() => setActiveSection(id)}
+                    className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition-colors ${
+                      selected
+                        ? 'border-lab-teal text-lab-teal'
+                        : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+            <div className="flex-1 overflow-y-auto px-6 py-5">
               {notice && (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-medium text-indigo-800">
+                <div className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-medium text-indigo-800">
                   {notice}
                 </div>
               )}
 
               {/* AI Provider Section */}
-              <section ref={aiSectionRef} className="space-y-4">
+              {activeSection === 'ai' && (
+              <section
+                id="settings-panel-ai"
+                role="tabpanel"
+                aria-labelledby="settings-tab-ai"
+                className="space-y-4"
+              >
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">AI Discovery Provider</h3>
@@ -917,11 +907,15 @@ export function SettingsModal({
                   )}
                 </div>
               </section>
+              )}
 
               {/* Storage Section */}
+              {activeSection === 'storage' && (
               <section
-                ref={storageSectionRef}
-                className="space-y-3 border-t border-lab-border pt-5"
+                id="settings-panel-storage"
+                role="tabpanel"
+                aria-labelledby="settings-tab-storage"
+                className="space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <div>
@@ -988,11 +982,15 @@ export function SettingsModal({
                   </div>
                 )}
               </section>
+              )}
 
               {/* Parent / Teacher Lock Section */}
+              {activeSection === 'security' && (
               <section
-                ref={securitySectionRef}
-                className="space-y-3 border-t border-lab-border pt-5"
+                id="settings-panel-security"
+                role="tabpanel"
+                aria-labelledby="settings-tab-security"
+                className="space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <div>
@@ -1092,6 +1090,7 @@ export function SettingsModal({
                   </div>
                 )}
               </section>
+              )}
             </div>
           </>
         )}

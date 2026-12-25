@@ -209,10 +209,6 @@ describe('SettingsModal', () => {
     const cloudAiButton = screen.getByRole('button', { name: /Max-Scope Cloud \(Coming Soon\)/i });
     expect(cloudAiButton).toBeDisabled();
 
-    const cloudSyncBadge = screen.getByText(/Max-Scope Cloud Sync \(Coming Soon\)/i);
-    expect(cloudSyncBadge).toBeInTheDocument();
-    expect(cloudSyncBadge.closest('[aria-disabled="true"], button:disabled')).toBeTruthy();
-
     fireEvent.change(screen.getByLabelText('Anthropic API Key'), {
       target: { value: 'sk-ant-123456789' }
     });
@@ -238,6 +234,11 @@ describe('SettingsModal', () => {
 
     expect(screen.getByText('Saved securely (••••6789)')).toBeInTheDocument();
     expect(screen.getByLabelText('Anthropic API Key')).toHaveValue('');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/i }));
+    const cloudSyncBadge = screen.getByText(/Max-Scope Cloud Sync \(Coming Soon\)/i);
+    expect(cloudSyncBadge).toBeInTheDocument();
+    expect(cloudSyncBadge.closest('[aria-disabled="true"], button:disabled')).toBeTruthy();
   });
 
   it('shows Saved securely without mask when configured key has no last4', () => {
@@ -381,6 +382,7 @@ describe('SettingsModal', () => {
       );
     });
 
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Choose Folder' }));
 
     await waitFor(() => {
@@ -390,6 +392,7 @@ describe('SettingsModal', () => {
       );
     });
 
+    fireEvent.click(screen.getByRole('tab', { name: /Parent\/Teacher Lock/i }));
     fireEvent.change(screen.getByLabelText('New 4-digit PIN'), { target: { value: '5678' } });
     fireEvent.change(screen.getByLabelText('Confirm 4-digit PIN'), { target: { value: '5678' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enable PIN Lock' }));
@@ -549,6 +552,7 @@ describe('SettingsModal', () => {
         onClose={vi.fn()}
         onSettingsUpdated={vi.fn()}
         onWorkspaceChanged={onWorkspaceChanged}
+        initialSection="storage"
       />
     );
 
@@ -558,6 +562,58 @@ describe('SettingsModal', () => {
       expect(screen.getByText('Reload failed')).toBeInTheDocument();
     });
     expect(screen.queryByText(/Switched workspace/i)).not.toBeInTheDocument();
+  });
+
+  it('switches between AI Provider, Storage, and Parent/Teacher Lock tabs cleanly', () => {
+    const { rerender } = render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    const aiTab = screen.getByRole('tab', { name: /AI Provider/i });
+    const storageTab = screen.getByRole('tab', { name: /Storage/i });
+    const securityTab = screen.getByRole('tab', { name: /Parent\/Teacher Lock/i });
+
+    expect(aiTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('AI Discovery Provider')).toBeInTheDocument();
+    expect(screen.queryByText('Workspace Storage')).not.toBeInTheDocument();
+    expect(screen.queryByText('Parent / Teacher Lock')).not.toBeInTheDocument();
+
+    fireEvent.click(storageTab);
+    expect(storageTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Workspace Storage')).toBeInTheDocument();
+    expect(screen.queryByText('AI Discovery Provider')).not.toBeInTheDocument();
+
+    fireEvent.click(securityTab);
+    expect(securityTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Parent / Teacher Lock')).toBeInTheDocument();
+    expect(screen.queryByText('Workspace Storage')).not.toBeInTheDocument();
+
+    rerender(
+      <SettingsModal
+        isOpen={false}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+        initialSection="storage"
+      />
+    );
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+        initialSection="storage"
+      />
+    );
+
+    expect(screen.getByRole('tab', { name: /Storage/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Workspace Storage')).toBeInTheDocument();
   });
 });
 

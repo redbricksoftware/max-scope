@@ -1,6 +1,6 @@
 # Max-Scope
 
-A friendly desktop USB microscope app for kids (ages 6–16) and teachers on **macOS** and **Windows**, built with Electron, React, TypeScript, Vite (`electron-vite`), and Tailwind CSS.
+A friendly desktop USB microscope app for kids (ages 6+) and teachers on **macOS** and **Windows**, built with Electron, React, TypeScript, Vite (`electron-vite`), and Tailwind CSS.
 
 Max-Scope runs **100% locally** with no accounts or cloud backend required. Optionally connect your own API key (BYOK) for **Anthropic (Claude)**, **Google (Gemini)**, or **OpenAI** to turn microscope snapshots into age-appropriate science discoveries, interactive Q&A, and quest verification.
 

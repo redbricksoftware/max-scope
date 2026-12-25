@@ -1,6 +1,44 @@
+# Dependencies
 node_modules/
+
+# Build & packaging outputs
 out/
 dist/
-.superpowers/
-.DS_Store
+release/
+*.tsbuildinfo
+*.dmg
+*.dmg.blockmap
+*.exe
+*.blockmap
+*.sha256
+
+# Logs & caches
 *.log
+npm-debug.log*
+pnpm-debug.log*
+.vite/
+.cache/
+coverage/
+
+# Environment & signing secrets
+.env
+.env.*
+!.env.example
+notary.env
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors & local tooling
+.vscode/
+.idea/
+*.swp
+*.swo
+.superpowers/

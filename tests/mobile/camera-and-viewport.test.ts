@@ -740,58 +740,52 @@ describe('usb-microscope native bridge', () => {
   });
 
   it('writes preferences atomically via temp file + moveFile', async () => {
-    vi.resetModules();
-    vi.doMock('expo-camera', () => ({ Camera: {} }));
-    try {
-      const { createFilePreferencesAdapter } = await import(
-        '../../apps/mobile/src/camera/expo-camera-adapter'
-      );
-      const files = new Map<string, string>();
-      const ops: string[] = [];
-      const fs = {
-        async readText(uri: string) {
-          return files.get(uri) ?? null;
-        },
-        async writeText(uri: string, content: string) {
-          ops.push(`write:${uri}`);
-          files.set(uri, content);
-        },
-        async writeBytes() {
-          throw new Error('unused');
-        },
-        async readBytes() {
-          return null;
-        },
-        async deleteFile(uri: string) {
-          files.delete(uri);
-        },
-        async moveFile(fromUri: string, toUri: string) {
-          ops.push(`move:${fromUri}->${toUri}`);
-          const value = files.get(fromUri);
-          if (value === undefined) {
-            throw new Error(`missing:${fromUri}`);
-          }
-          files.set(toUri, value);
-          files.delete(fromUri);
-        },
-        async ensureDir() {
-          return undefined;
-        },
-        async exists(uri: string) {
-          return files.has(uri);
+    const { createFilePreferencesAdapter } = await import(
+      '../../apps/mobile/src/camera/expo-camera-adapter'
+    );
+    const files = new Map<string, string>();
+    const ops: string[] = [];
+    const fs = {
+      async readText(uri: string) {
+        return files.get(uri) ?? null;
+      },
+      async writeText(uri: string, content: string) {
+        ops.push(`write:${uri}`);
+        files.set(uri, content);
+      },
+      async writeBytes() {
+        throw new Error('unused');
+      },
+      async readBytes() {
+        return null;
+      },
+      async deleteFile(uri: string) {
+        files.delete(uri);
+      },
+      async moveFile(fromUri: string, toUri: string) {
+        ops.push(`move:${fromUri}->${toUri}`);
+        const value = files.get(fromUri);
+        if (value === undefined) {
+          throw new Error(`missing:${fromUri}`);
         }
-      };
+        files.set(toUri, value);
+        files.delete(fromUri);
+      },
+      async ensureDir() {
+        return undefined;
+      },
+      async exists(uri: string) {
+        return files.has(uri);
+      }
+    };
 
-      const prefs = createFilePreferencesAdapter(fs, 'file:///app/data');
-      await prefs.setItem('camera.preferredSourceId', 'builtin-back');
+    const prefs = createFilePreferencesAdapter(fs, 'file:///app/data');
+    await prefs.setItem('camera.preferredSourceId', 'builtin-back');
 
-      expect(await prefs.getItem('camera.preferredSourceId')).toBe('builtin-back');
-      expect(ops[0]).toMatch(/^write:file:\/\/\/app\/data\/camera-prefs\.json\.tmp-/);
-      expect(ops[1]).toMatch(
-        /^move:file:\/\/\/app\/data\/camera-prefs\.json\.tmp-.*->file:\/\/\/app\/data\/camera-prefs\.json$/
-      );
-    } finally {
-      vi.doUnmock('expo-camera');
-    }
+    expect(await prefs.getItem('camera.preferredSourceId')).toBe('builtin-back');
+    expect(ops[0]).toMatch(/^write:file:\/\/\/app\/data\/camera-prefs\.json\.tmp-/);
+    expect(ops[1]).toMatch(
+      /^move:file:\/\/\/app\/data\/camera-prefs\.json\.tmp-.*->file:\/\/\/app\/data\/camera-prefs\.json$/
+    );
   });
 });

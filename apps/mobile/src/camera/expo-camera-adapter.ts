@@ -1,4 +1,3 @@
-import { Camera } from 'expo-camera';
 import { UsbMicroscopeNative } from '../../modules/usb-microscope';
 import {
   generateUuid,
@@ -21,6 +20,17 @@ const CAMERA_PREFS_FILE = 'camera-prefs.json';
  * `CameraView` inside `LiveScopeScreen`.
  */
 export function createExpoCameraAdapter(): NativeCameraAdapter {
+  let cameraModulePromise: Promise<typeof import('expo-camera')> | null = null;
+  const loadCamera = () => {
+    if (!cameraModulePromise) {
+      cameraModulePromise = import('expo-camera').catch((err) => {
+        cameraModulePromise = null;
+        throw err;
+      });
+    }
+    return cameraModulePromise;
+  };
+
   return {
     async listBuiltInCameras(): Promise<UsbMicroscopeDevice[]> {
       return [
@@ -48,6 +58,7 @@ export function createExpoCameraAdapter(): NativeCameraAdapter {
     },
 
     async requestCameraPermission(): Promise<boolean> {
+      const { Camera } = await loadCamera();
       const result = await Camera.requestCameraPermissionsAsync();
       return Boolean(result.granted);
     },

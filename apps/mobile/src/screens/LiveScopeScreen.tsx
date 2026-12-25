@@ -105,7 +105,7 @@ export interface LiveScopeScreenProps {
   onOpenSettings: () => void;
   onSpecimenCreated?: (specimen: Specimen) => void;
   onSpecimenUpdated?: (specimen: Specimen) => void;
-  onQuestVerified?: (quest: QuestWithProgress, specimen: Specimen) => void;
+  onQuestVerified?: (quest: QuestWithProgress, specimen?: Specimen) => void;
   onOpenSpecimenInNotebook?: (specimenId: string) => void;
   onRecordingChange?: (isRecording: boolean) => void;
 }
@@ -1299,7 +1299,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                       ref={cameraRef}
                       style={StyleSheet.absoluteFill}
                       facing={cameraFacing}
-                      mode={captureMode}
+                      mode={captureMode === 'video' ? 'video' : 'picture'}
                       mute={recordMuted}
                       onCameraReady={() => {
                         setCameraReady(true);

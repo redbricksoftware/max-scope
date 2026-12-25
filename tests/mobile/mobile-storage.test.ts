@@ -443,8 +443,7 @@ describe('createExpoFileSystemAdapter().moveFile', () => {
     ]);
     const ops: string[] = [];
 
-    vi.resetModules();
-    vi.doMock('expo-file-system', () => ({
+    const adapter = createExpoFileSystemAdapter(async () => ({
       EncodingType: { UTF8: 'utf8', Base64: 'base64' },
       async getInfoAsync(uri: string) {
         return { exists: files.has(uri) };
@@ -465,21 +464,16 @@ describe('createExpoFileSystemAdapter().moveFile', () => {
         ops.push(`delete:${uri}`);
         files.delete(uri);
       }
-    }));
+    }) as unknown as typeof import('expo-file-system'));
 
-    try {
-      const adapter = createExpoFileSystemAdapter();
-      await adapter.moveFile('file:///tmp/src.tmp', 'file:///tmp/dest.json');
+    await adapter.moveFile('file:///tmp/src.tmp', 'file:///tmp/dest.json');
 
-      expect(files.get('file:///tmp/dest.json')).toBe('new-content');
-      expect(files.has('file:///tmp/src.tmp')).toBe(false);
-      expect(files.size).toBe(1);
-      expect(ops[0]).toMatch(/^move:file:\/\/\/tmp\/dest\.json->file:\/\/\/tmp\/dest\.json\.bak-/);
-      expect(ops[1]).toBe('move:file:///tmp/src.tmp->file:///tmp/dest.json');
-      expect(ops[2]).toMatch(/^delete:file:\/\/\/tmp\/dest\.json\.bak-/);
-    } finally {
-      vi.doUnmock('expo-file-system');
-    }
+    expect(files.get('file:///tmp/dest.json')).toBe('new-content');
+    expect(files.has('file:///tmp/src.tmp')).toBe(false);
+    expect(files.size).toBe(1);
+    expect(ops[0]).toMatch(/^move:file:\/\/\/tmp\/dest\.json->file:\/\/\/tmp\/dest\.json\.bak-/);
+    expect(ops[1]).toBe('move:file:///tmp/src.tmp->file:///tmp/dest.json');
+    expect(ops[2]).toMatch(/^delete:file:\/\/\/tmp\/dest\.json\.bak-/);
   });
 
   it('restores the temp backup if replacing the destination fails', async () => {
@@ -489,8 +483,7 @@ describe('createExpoFileSystemAdapter().moveFile', () => {
     ]);
     const ops: string[] = [];
 
-    vi.resetModules();
-    vi.doMock('expo-file-system', () => ({
+    const adapter = createExpoFileSystemAdapter(async () => ({
       EncodingType: { UTF8: 'utf8', Base64: 'base64' },
       async getInfoAsync(uri: string) {
         return { exists: files.has(uri) };
@@ -510,24 +503,19 @@ describe('createExpoFileSystemAdapter().moveFile', () => {
       async deleteAsync(uri: string) {
         files.delete(uri);
       }
-    }));
+    }) as unknown as typeof import('expo-file-system'));
 
-    try {
-      const adapter = createExpoFileSystemAdapter();
-      await expect(
-        adapter.moveFile('file:///tmp/src.tmp', 'file:///tmp/dest.json')
-      ).rejects.toThrow('Simulated rename failure');
+    await expect(
+      adapter.moveFile('file:///tmp/src.tmp', 'file:///tmp/dest.json')
+    ).rejects.toThrow('Simulated rename failure');
 
-      expect(files.get('file:///tmp/dest.json')).toBe('old-content');
-      expect(files.get('file:///tmp/src.tmp')).toBe('new-content');
-      expect(files.size).toBe(2);
-      expect(ops).toHaveLength(3);
-      expect(ops[0]).toMatch(/^move:file:\/\/\/tmp\/dest\.json->file:\/\/\/tmp\/dest\.json\.bak-/);
-      expect(ops[1]).toBe('move:file:///tmp/src.tmp->file:///tmp/dest.json');
-      expect(ops[2]).toMatch(/^move:file:\/\/\/tmp\/dest\.json\.bak-.*->file:\/\/\/tmp\/dest\.json$/);
-    } finally {
-      vi.doUnmock('expo-file-system');
-    }
+    expect(files.get('file:///tmp/dest.json')).toBe('old-content');
+    expect(files.get('file:///tmp/src.tmp')).toBe('new-content');
+    expect(files.size).toBe(2);
+    expect(ops).toHaveLength(3);
+    expect(ops[0]).toMatch(/^move:file:\/\/\/tmp\/dest\.json->file:\/\/\/tmp\/dest\.json\.bak-/);
+    expect(ops[1]).toBe('move:file:///tmp/src.tmp->file:///tmp/dest.json');
+    expect(ops[2]).toMatch(/^move:file:\/\/\/tmp\/dest\.json\.bak-.*->file:\/\/\/tmp\/dest\.json$/);
   });
 
   it('validates base64ToBytes length and characters in c2/c3 positions', () => {

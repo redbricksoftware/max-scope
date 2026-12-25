@@ -1,0 +1,454 @@
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { basename, join, resolve } from 'node:path';
+import { PinRequiredError } from '@shared/errors';
+import {
+  DEFAULT_MODELS,
+  type AgeLevel,
+  type ApiKeyStatus,
+  type AppSettingsView,
+  type BYOKProviderKind
+} from '@shared/types';
+
+const CONFIG_FILE_NAME = 'config.json';
+const CONFIG_VERSION = 1;
+const PIN_REGEX = /^\d{4}$/;
+const PIN_SALT_BYTES = 16;
+const PIN_KEY_LEN = 64;
+
+const VALID_AGE_LEVELS = new Set<AgeLevel>(['6-9', '10-13', '14+']);
+const VALID_PROVIDERS: readonly BYOKProviderKind[] = ['anthropic', 'gemini', 'openai'];
+
+/**
+ * Abstraction over OS secret encryption so ConfigStore can be unit-tested
+ * without an active Electron runtime.
+ */
+export interface SecretCipher {
+  isAvailable(): boolean;
+  encrypt(plain: string): string;
+  decrypt(blob: string): string;
+}
+
+/**
+ * Subset of Electron's `safeStorage` API used by ElectronSafeStorageCipher.
+ */
+export interface SafeStorageLike {
+  isEncryptionAvailable(): boolean;
+  encryptString(plainText: string): Buffer;
+  decryptString(encrypted: Buffer): string;
+}
+
+interface StoredEncryptedKey {
+  ciphertext: string;
+  last4: string;
+}
+
+interface StoredPin {
+  salt: string;
+  hash: string;
+}
+
+interface PersistedConfig {
+  version: number;
+  workspacePath: string;
+  ageLevel: AgeLevel;
+  activeProvider: BYOKProviderKind;
+  models: Record<BYOKProviderKind, string>;
+  encryptedKeys: Partial<Record<BYOKProviderKind, StoredEncryptedKey>>;
+  pin?: StoredPin;
+}
+
+function resolveElectronSafeStorage(): SafeStorageLike | undefined {
+  const loaders: Array<() => unknown> = [
+    () => (typeof require === 'function' ? require('electron') : undefined),
+    () => createRequire(import.meta.url)('electron')
+  ];
+
+  for (const load of loaders) {
+    try {
+      const mod = load() as { safeStorage?: SafeStorageLike } | string | undefined;
+      if (typeof mod === 'object' && mod !== null && mod.safeStorage) {
+        return mod.safeStorage;
+      }
+    } catch {
+      // Ignore loader failure and try next resolution strategy.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * SecretCipher implementation backed by Electron's `safeStorage` (or an
+ * injected `SafeStorageLike` test double).
+ */
+export class ElectronSafeStorageCipher implements SecretCipher {
+  private readonly storage?: SafeStorageLike;
+  private resolvedStorage?: SafeStorageLike;
+  private didResolve = false;
+
+  constructor(storage?: SafeStorageLike) {
+    this.storage = storage;
+  }
+
+  private getStorage(): SafeStorageLike | undefined {
+    if (this.storage) {
+      return this.storage;
+    }
+    if (!this.didResolve) {
+      this.resolvedStorage = resolveElectronSafeStorage();
+      this.didResolve = true;
+    }
+    return this.resolvedStorage;
+  }
+
+  isAvailable(): boolean {
+    const storage = this.getStorage();
+    return Boolean(storage && storage.isEncryptionAvailable());
+  }
+
+  encrypt(plain: string): string {
+    const storage = this.getStorage();
+    if (!storage || !storage.isEncryptionAvailable()) {
+      throw new Error('OS secure storage is unavailable; cannot encrypt API key.');
+    }
+    return storage.encryptString(plain).toString('base64');
+  }
+
+  decrypt(blob: string): string {
+    const storage = this.getStorage();
+    if (!storage || !storage.isEncryptionAvailable()) {
+      throw new Error('OS secure storage is unavailable; cannot decrypt API key.');
+    }
+    return storage.decryptString(Buffer.from(blob, 'base64'));
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isProviderKind(value: unknown): value is BYOKProviderKind {
+  return typeof value === 'string' && (VALID_PROVIDERS as readonly string[]).includes(value);
+}
+
+function assertProviderKind(kind: BYOKProviderKind): void {
+  if (!isProviderKind(kind)) {
+    throw new Error(`Unsupported AI provider: ${String(kind)}`);
+  }
+}
+
+function assertAgeLevel(level: AgeLevel): void {
+  if (!VALID_AGE_LEVELS.has(level)) {
+    throw new Error(`Unsupported age level: ${String(level)}`);
+  }
+}
+
+function hashPinWithSalt(pin: string, salt: Buffer): Buffer {
+  return scryptSync(pin, salt, PIN_KEY_LEN);
+}
+
+/**
+ * Manages global app settings, encrypted BYOK API keys, and optional 4-digit
+ * Parent/Teacher PIN lock in Electron's `userData` directory.
+ */
+export class ConfigStore {
+  private readonly userDataDir: string;
+  private readonly defaultWorkspaceDir: string;
+  private readonly cipher: SecretCipher;
+  private readonly configFilePath: string;
+  private writeQueue: Promise<void> = Promise.resolve();
+
+  constructor(
+    userDataDir: string,
+    defaultWorkspaceDir: string,
+    cipher: SecretCipher = new ElectronSafeStorageCipher()
+  ) {
+    this.userDataDir = userDataDir;
+    this.defaultWorkspaceDir = defaultWorkspaceDir;
+    this.cipher = cipher;
+    this.configFilePath = join(userDataDir, CONFIG_FILE_NAME);
+  }
+
+  /** Returns sanitized settings safe to send to the renderer (never raw keys or PIN hashes). */
+  async getSettingsView(): Promise<AppSettingsView> {
+    const config = await this.readConfig();
+    return this.toSettingsView(config);
+  }
+
+  /** Updates the active age band (`6-9`, `10-13`, or `14+`). */
+  async setAgeLevel(level: AgeLevel): Promise<AppSettingsView> {
+    assertAgeLevel(level);
+    return this.updateConfig((config) => {
+      config.ageLevel = level;
+    });
+  }
+
+  /** Sets the active local workspace directory path. */
+  async setWorkspaceFolder(dir: string): Promise<AppSettingsView> {
+    const trimmed = dir.trim();
+    if (!trimmed) {
+      throw new Error('Workspace folder path cannot be empty.');
+    }
+    const normalized = resolve(trimmed);
+    return this.updateConfig((config) => {
+      config.workspacePath = normalized;
+    });
+  }
+
+  /** Selects the active BYOK AI provider. */
+  async setActiveProvider(kind: BYOKProviderKind): Promise<AppSettingsView> {
+    assertProviderKind(kind);
+    return this.updateConfig((config) => {
+      config.activeProvider = kind;
+    });
+  }
+
+  /** Overrides the model for a provider, or resets to default when blank. */
+  async setModelOverride(kind: BYOKProviderKind, model: string): Promise<AppSettingsView> {
+    assertProviderKind(kind);
+    const trimmed = model.trim();
+    return this.updateConfig((config) => {
+      config.models[kind] = trimmed || DEFAULT_MODELS[kind];
+    });
+  }
+
+  /** Encrypts and persists an API key for the given provider. */
+  async setApiKey(kind: BYOKProviderKind, plainKey: string): Promise<AppSettingsView> {
+    assertProviderKind(kind);
+    const trimmed = plainKey.trim();
+    if (!trimmed) {
+      throw new Error('API key cannot be empty.');
+    }
+    if (!this.cipher.isAvailable()) {
+      throw new Error('OS secure storage is unavailable; cannot save API key securely.');
+    }
+    const ciphertext = this.cipher.encrypt(trimmed);
+    const last4 = trimmed.slice(-4);
+    return this.updateConfig((config) => {
+      config.encryptedKeys[kind] = { ciphertext, last4 };
+    });
+  }
+
+  /** Removes any saved API key for the given provider. */
+  async clearApiKey(kind: BYOKProviderKind): Promise<AppSettingsView> {
+    assertProviderKind(kind);
+    return this.updateConfig((config) => {
+      delete config.encryptedKeys[kind];
+    });
+  }
+
+  /** Decrypts and returns the saved API key for main-process AI requests, or null if unset. */
+  async getDecryptedApiKey(kind: BYOKProviderKind): Promise<string | null> {
+    assertProviderKind(kind);
+    const config = await this.readConfig();
+    const entry = config.encryptedKeys[kind];
+    if (!entry) {
+      return null;
+    }
+    return this.cipher.decrypt(entry.ciphertext);
+  }
+
+  /** Enables or updates the 4-digit Parent/Teacher PIN using a salted scrypt hash. */
+  async setPin(pin4Digits: string): Promise<AppSettingsView> {
+    if (!PIN_REGEX.test(pin4Digits)) {
+      throw new Error('PIN must be exactly 4 digits.');
+    }
+    const salt = randomBytes(PIN_SALT_BYTES);
+    const hash = hashPinWithSalt(pin4Digits, salt);
+    return this.updateConfig((config) => {
+      config.pin = {
+        salt: salt.toString('hex'),
+        hash: hash.toString('hex')
+      };
+    });
+  }
+
+  /** Verifies a 4-digit PIN against the stored salted scrypt hash. */
+  async verifyPin(pin: string): Promise<boolean> {
+    if (!PIN_REGEX.test(pin)) {
+      return false;
+    }
+    const config = await this.readConfig();
+    if (!config.pin) {
+      return false;
+    }
+    try {
+      const salt = Buffer.from(config.pin.salt, 'hex');
+      const expected = Buffer.from(config.pin.hash, 'hex');
+      if (salt.length === 0 || expected.length === 0) {
+        return false;
+      }
+      const actual = hashPinWithSalt(pin, salt);
+      return actual.length === expected.length && timingSafeEqual(actual, expected);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Disables the PIN lock after verifying `currentPin`; throws `PinRequiredError` on mismatch. */
+  async disablePin(currentPin: string): Promise<AppSettingsView> {
+    const enabled = await this.isPinEnabled();
+    if (!enabled) {
+      return this.getSettingsView();
+    }
+    const valid = await this.verifyPin(currentPin);
+    if (!valid) {
+      throw new PinRequiredError('Incorrect Parent/Teacher PIN.');
+    }
+    return this.updateConfig((config) => {
+      delete config.pin;
+    });
+  }
+
+  /**
+   * Forgot-PIN recovery: clears the PIN hash/salt AND wipes all saved encrypted
+   * API keys across every provider in a single atomic write.
+   */
+  async resetPinAndClearKeys(): Promise<void> {
+    await this.updateConfig((config) => {
+      delete config.pin;
+      config.encryptedKeys = {};
+    });
+  }
+
+  /** Returns whether a Parent/Teacher PIN is currently configured. */
+  async isPinEnabled(): Promise<boolean> {
+    const config = await this.readConfig();
+    return Boolean(config.pin?.salt && config.pin?.hash);
+  }
+
+  private createDefaultConfig(): PersistedConfig {
+    return {
+      version: CONFIG_VERSION,
+      workspacePath: this.defaultWorkspaceDir,
+      ageLevel: '10-13',
+      activeProvider: 'openai',
+      models: { ...DEFAULT_MODELS },
+      encryptedKeys: {}
+    };
+  }
+
+  private sanitizeConfig(raw: unknown): PersistedConfig {
+    const defaults = this.createDefaultConfig();
+    if (!isRecord(raw)) {
+      return defaults;
+    }
+
+    const workspacePath =
+      typeof raw.workspacePath === 'string' && raw.workspacePath.trim().length > 0
+        ? raw.workspacePath
+        : defaults.workspacePath;
+
+    const ageLevel =
+      typeof raw.ageLevel === 'string' && VALID_AGE_LEVELS.has(raw.ageLevel as AgeLevel)
+        ? (raw.ageLevel as AgeLevel)
+        : defaults.ageLevel;
+
+    const activeProvider = isProviderKind(raw.activeProvider)
+      ? raw.activeProvider
+      : defaults.activeProvider;
+
+    const models: Record<BYOKProviderKind, string> = { ...defaults.models };
+    if (isRecord(raw.models)) {
+      for (const provider of VALID_PROVIDERS) {
+        const val = raw.models[provider];
+        if (typeof val === 'string' && val.trim().length > 0) {
+          models[provider] = val.trim();
+        }
+      }
+    }
+
+    const encryptedKeys: Partial<Record<BYOKProviderKind, StoredEncryptedKey>> = {};
+    if (isRecord(raw.encryptedKeys)) {
+      for (const provider of VALID_PROVIDERS) {
+        const entry = raw.encryptedKeys[provider];
+        if (
+          isRecord(entry) &&
+          typeof entry.ciphertext === 'string' &&
+          entry.ciphertext.length > 0 &&
+          typeof entry.last4 === 'string'
+        ) {
+          encryptedKeys[provider] = {
+            ciphertext: entry.ciphertext,
+            last4: entry.last4
+          };
+        }
+      }
+    }
+
+    let pin: StoredPin | undefined;
+    if (
+      isRecord(raw.pin) &&
+      typeof raw.pin.salt === 'string' &&
+      raw.pin.salt.length > 0 &&
+      typeof raw.pin.hash === 'string' &&
+      raw.pin.hash.length > 0
+    ) {
+      pin = { salt: raw.pin.salt, hash: raw.pin.hash };
+    }
+
+    return {
+      version: CONFIG_VERSION,
+      workspacePath,
+      ageLevel,
+      activeProvider,
+      models,
+      encryptedKeys,
+      ...(pin ? { pin } : {})
+    };
+  }
+
+  private async readConfig(): Promise<PersistedConfig> {
+    try {
+      const content = await readFile(this.configFilePath, 'utf8');
+      const parsed: unknown = JSON.parse(content);
+      return this.sanitizeConfig(parsed);
+    } catch {
+      return this.createDefaultConfig();
+    }
+  }
+
+  private async writeConfig(config: PersistedConfig): Promise<void> {
+    await mkdir(this.userDataDir, { recursive: true });
+    const tmpPath = join(
+      this.userDataDir,
+      `${CONFIG_FILE_NAME}.tmp.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}`
+    );
+    await writeFile(tmpPath, JSON.stringify(config, null, 2), 'utf8');
+    await rename(tmpPath, this.configFilePath);
+  }
+
+  private async updateConfig(mutator: (config: PersistedConfig) => void): Promise<AppSettingsView> {
+    let resultView: AppSettingsView | undefined;
+    const run = this.writeQueue.then(async () => {
+      const config = await this.readConfig();
+      mutator(config);
+      await this.writeConfig(config);
+      resultView = this.toSettingsView(config);
+    });
+    // Keep queue alive even if a single mutation rejects.
+    this.writeQueue = run.catch(() => undefined);
+    await run;
+    return resultView!;
+  }
+
+  private toSettingsView(config: PersistedConfig): AppSettingsView {
+    const apiKeys = {} as Record<BYOKProviderKind, ApiKeyStatus>;
+    for (const provider of VALID_PROVIDERS) {
+      const entry = config.encryptedKeys[provider];
+      apiKeys[provider] = entry ? { configured: true, last4: entry.last4 } : { configured: false };
+    }
+
+    return {
+      workspacePath: config.workspacePath,
+      workspaceName: basename(config.workspacePath) || config.workspacePath,
+      ageLevel: config.ageLevel,
+      activeProvider: config.activeProvider,
+      models: { ...config.models },
+      apiKeys,
+      pinEnabled: Boolean(config.pin?.salt && config.pin?.hash),
+      safeStorageAvailable: this.cipher.isAvailable()
+    };
+  }
+}

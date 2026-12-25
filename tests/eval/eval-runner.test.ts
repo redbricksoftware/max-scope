@@ -8,6 +8,7 @@ import {
 } from '../../src/main/ai/prompts';
 import { EvalSvcClient, EvalSvcHttpError } from '../../scripts/eval/client.mjs';
 import { loadLabeledSlides, makeTestCaseName } from '../../scripts/eval/dataset.mjs';
+import { parseEnvFileContent, readEnvFile } from '../../scripts/eval/env.mjs';
 import {
   buildIdentifyUserPrompt as evalBuildIdentifyUserPrompt,
   buildSystemPrompt as evalBuildSystemPrompt
@@ -406,5 +407,37 @@ describe('syncSlides, runSuite, formatting, and threshold gate', () => {
       }
     ]);
     expect(checkPassThreshold(result.summary, null).ok).toBe(true);
+  });
+});
+
+describe('eval env file loading', () => {
+  it('parses allowed keys, comments, quotes, export prefix, and values containing =', () => {
+    const parsed = parseEnvFileContent(`
+# comment
+EVAL_INTERNAL_TOKEN="abc=def=="
+export EVAL_SVC_URL='http://localhost:3002'
+EVAL_MODELS=GEMINI:gemini-2.5-flash,OPENAI:gpt-4o-mini
+ANTHROPIC_API_KEY=should-be-ignored
+BLANK_VALUE=
+`);
+    expect(parsed).toEqual({
+      EVAL_INTERNAL_TOKEN: 'abc=def==',
+      EVAL_SVC_URL: 'http://localhost:3002',
+      EVAL_MODELS: 'GEMINI:gemini-2.5-flash,OPENAI:gpt-4o-mini'
+    });
+  });
+
+  it('returns {} for missing optional env file and throws when required', () => {
+    const missing = join(tmpdir(), 'max-scope-does-not-exist-eval.env');
+    expect(readEnvFile(missing)).toEqual({});
+    expect(() => readEnvFile(missing, { required: true })).toThrow(/Env file not found/);
+
+    const dir = mkdtempSync(join(tmpdir(), 'max-scope-env-test-'));
+    tempDirs.push(dir);
+    const envPath = join(dir, '.env.eval');
+    writeFileSync(envPath, 'EVAL_INTERNAL_TOKEN=tok-123\n', 'utf8');
+    expect(readEnvFile(envPath, { required: true })).toEqual({
+      EVAL_INTERNAL_TOKEN: 'tok-123'
+    });
   });
 });

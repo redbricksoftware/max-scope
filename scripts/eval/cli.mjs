@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { EvalSvcClient } from './client.mjs';
+import { EvalSvcClient, EvalSvcHttpError } from './client.mjs';
 import { DEFAULT_WORKSPACE_DIR, loadLabeledSlides } from './dataset.mjs';
+import { readEnvFile } from './env.mjs';
 import { VALID_AGE_LEVELS } from './prompts.mjs';
 import {
   checkPassThreshold,
@@ -28,6 +29,7 @@ Commands:
 Options:
   --url <url>            eval-svc base URL (env: EVAL_SVC_URL, default: http://localhost:3002)
   --token <token>        Bearer token (env: EVAL_INTERNAL_TOKEN or EVAL_SVC_TOKEN)
+  --env-file <path>      Load eval env vars from file (env: EVAL_ENV_FILE; auto-loads ./.env.eval)
   --user-id <uuid>       Optional X-Kf-User-Id header (env: EVAL_USER_ID)
   --workspace <dir>      Max-Scope workspace (env: MAX_SCOPE_WORKSPACE, default: ~/Documents/Max-Scope)
   --tag <tag>            Suite tag (default: max-scope)
@@ -150,10 +152,26 @@ async function main() {
     process.exit(flags.help ? 0 : 1);
   }
 
-  const baseUrl = flags.url ?? process.env.EVAL_SVC_URL ?? 'http://localhost:3002';
-  const token = flags.token ?? process.env.EVAL_INTERNAL_TOKEN ?? process.env.EVAL_SVC_TOKEN;
-  const userId = flags['user-id'] ?? process.env.EVAL_USER_ID;
-  const workspaceDir = flags.workspace ?? process.env.MAX_SCOPE_WORKSPACE ?? DEFAULT_WORKSPACE_DIR;
+  const explicitEnvFile = flags['env-file'] ?? process.env.EVAL_ENV_FILE;
+  const envFromFile = explicitEnvFile
+    ? readEnvFile(explicitEnvFile, { required: true })
+    : readEnvFile(resolve(process.cwd(), '.env.eval'), { required: false });
+
+  const pick = (flagVal, ...envKeys) => {
+    if (flagVal !== undefined) return flagVal;
+    for (const k of envKeys) {
+      if (process.env[k]) return process.env[k];
+    }
+    for (const k of envKeys) {
+      if (envFromFile[k]) return envFromFile[k];
+    }
+    return undefined;
+  };
+
+  const baseUrl = pick(flags.url, 'EVAL_SVC_URL') ?? 'http://localhost:3002';
+  const token = pick(flags.token, 'EVAL_INTERNAL_TOKEN', 'EVAL_SVC_TOKEN');
+  const userId = pick(flags['user-id'], 'EVAL_USER_ID');
+  const workspaceDir = pick(flags.workspace, 'MAX_SCOPE_WORKSPACE') ?? DEFAULT_WORKSPACE_DIR;
   const tag = flags.tag ?? 'max-scope';
   const ageLevel = flags['age-level'] ?? '10-13';
   const enforcement = normalizeEnforcement(flags.enforcement ?? 'none');
@@ -167,9 +185,11 @@ async function main() {
   const failUnder = parseFailUnder(flags['fail-under']);
   const asJson = Boolean(flags.json);
   const outPath = flags.out;
-  const rawModels = flags.models ?? process.env.EVAL_MODELS;
+  const rawModels = pick(flags.models, 'EVAL_MODELS');
   const judge = flags.judge ? parseSingleModelArg(flags.judge, '--judge') : null;
   const progressLog = asJson ? console.error : console.log;
+
+  hasConfiguredToken = Boolean(token);
 
   if (!VALID_AGE_LEVELS.includes(ageLevel)) {
     throw new Error(
@@ -341,7 +361,20 @@ async function main() {
   throw new Error(`Unknown command "${command}". Run with --help for usage.`);
 }
 
+let hasConfiguredToken = false;
+
 main().catch((err) => {
   console.error(`eval: ${err?.message ?? err}`);
+  if (err instanceof EvalSvcHttpError && err.status === 401) {
+    if (!hasConfiguredToken) {
+      console.error(
+        'Hint: no bearer token was set. Export EVAL_INTERNAL_TOKEN, pass --token, or pass --env-file ~/dev/kineticflux/eval-svc/.env.'
+      );
+    } else {
+      console.error(
+        'Hint: your bearer token was rejected by eval-svc; verify EVAL_INTERNAL_TOKEN matches the running eval-svc process.'
+      );
+    }
+  }
   process.exit(1);
 });

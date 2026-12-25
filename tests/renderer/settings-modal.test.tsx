@@ -430,6 +430,36 @@ describe('SettingsModal', () => {
       expect(screen.getByLabelText('Enter 4-digit PIN')).toBeInTheDocument();
     });
   });
+
+  it('does not lock out on unrelated errors containing "pin" as a substring', async () => {
+    const settings = makeSettings({ pinEnabled: true });
+    mocks.verifyPin.mockResolvedValue(true);
+    mocks.testConnection.mockRejectedValue(new Error('Failed while pinging API endpoint'));
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={settings}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Enter 4-digit PIN'), { target: { value: '9999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Test Connection' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Failed while pinging API endpoint')).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText('Enter 4-digit PIN')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
+  });
 });
 
 describe('TopNav', () => {

@@ -64,7 +64,11 @@ function isPinError(err: unknown): boolean {
   }
   const name = 'name' in err ? String((err as { name: unknown }).name) : '';
   const message = 'message' in err ? String((err as { message: unknown }).message) : '';
-  return name === 'PinRequiredError' || message.toUpperCase().includes('PIN');
+  return (
+    name === 'PinRequiredError' ||
+    message.includes('PinRequiredError') ||
+    /\bPIN\b/i.test(message)
+  );
 }
 
 function getErrorMessage(err: unknown, fallback: string): string {

@@ -37,9 +37,9 @@ export function TopNav({
   onOpenSettings
 }: TopNavProps) {
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-lab-border bg-lab-surface px-4 shadow-sm">
+    <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-lab-border bg-lab-surface px-3 shadow-sm xl:gap-3 xl:px-4">
       {/* Left: Brand + 3 primary view tabs */}
-      <div className="flex min-w-0 items-center gap-4">
+      <div className="flex min-w-0 items-center gap-2.5 xl:gap-4">
         <div className="flex shrink-0 items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-lab-teal to-lab-indigo text-white shadow-sm">
             <Microscope className="h-5 w-5" aria-hidden="true" />
@@ -62,7 +62,7 @@ export function TopNav({
                 type="button"
                 onClick={() => onTabChange(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors ${
+                className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-semibold transition-colors xl:px-3 ${
                   active
                     ? 'bg-white text-lab-teal shadow-sm'
                     : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
@@ -77,7 +77,7 @@ export function TopNav({
       </div>
 
       {/* Right: Age switcher, Folder badge, Settings */}
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 xl:gap-2">
         <div
           className="flex items-center rounded-xl border border-lab-border bg-slate-50 p-0.5"
           role="group"
@@ -91,7 +91,7 @@ export function TopNav({
                 type="button"
                 onClick={() => onAgeLevelChange(id)}
                 aria-pressed={active}
-                className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                className={`whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold transition-colors xl:px-2.5 ${
                   active
                     ? 'bg-lab-indigo text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -111,7 +111,7 @@ export function TopNav({
               ? 'Workspace folder (PIN required to change)'
               : 'Click to change workspace folder'
           }
-          className="flex max-w-[160px] items-center gap-1.5 rounded-xl border border-lab-border bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-lab-teal hover:bg-teal-50 hover:text-lab-teal"
+          className="flex max-w-[110px] items-center gap-1.5 rounded-xl border border-lab-border bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-lab-teal hover:bg-teal-50 hover:text-lab-teal xl:max-w-[160px]"
         >
           <FolderOpen className="h-3.5 w-3.5 shrink-0 text-lab-amber" aria-hidden="true" />
           <span className="truncate">{workspaceName || 'Max-Scope'}</span>
@@ -125,7 +125,7 @@ export function TopNav({
           className="relative flex h-9 items-center gap-1.5 rounded-xl border border-lab-border bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
         >
           <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="hidden lg:inline">Settings</span>
+          <span className="hidden xl:inline">Settings</span>
           {pinEnabled && (
             <span
               className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-100 text-amber-700"

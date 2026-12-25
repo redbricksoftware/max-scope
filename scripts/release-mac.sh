@@ -161,6 +161,7 @@ if [ -n "${MAC_SIGN_IDENTITY:-}" ]; then
   export CSC_NAME="$MAC_SIGN_IDENTITY"
 fi
 
+DMG_SIGN_HASH=""
 identity_pattern="${CSC_NAME:-Developer ID Application:}"
 if [ -z "${CSC_LINK:-}" ]; then
   matching_ids="$(security find-identity -v -p codesigning 2>/dev/null | grep -F "$identity_pattern" || true)"
@@ -169,7 +170,19 @@ if [ -z "${CSC_LINK:-}" ]; then
     echo "release-mac: run with --unsigned for a local unsigned test build, or install your Developer ID Application certificate." >&2
     exit 1
   fi
-  echo "release-mac: found signing identity matching \"$identity_pattern\""
+  match_count="$(printf '%s\n' "$matching_ids" | grep -c '[^[:space:]]' || true)"
+  if [ "$match_count" -gt 1 ]; then
+    echo "release-mac: multiple code signing identities matched \"$identity_pattern\":" >&2
+    printf '%s\n' "$matching_ids" >&2
+    echo "release-mac: set MAC_SIGN_IDENTITY to select one identity." >&2
+    exit 1
+  fi
+  DMG_SIGN_HASH="$(printf '%s\n' "$matching_ids" | awk '{print $2}')"
+  if [[ ! "$DMG_SIGN_HASH" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+    echo "release-mac: could not parse 40-hex signing identity hash from: $matching_ids" >&2
+    exit 1
+  fi
+  echo "release-mac: found signing identity matching \"$identity_pattern\" ($DMG_SIGN_HASH)"
 fi
 
 API_KEY="${APPLE_API_KEY:-${BK_NOTARY_KEY:-}}"
@@ -222,14 +235,21 @@ for app_bundle in "${app_bundles[@]}"; do
 done
 
 for dmg in "${dmg_files[@]}"; do
+  if [ -n "$DMG_SIGN_HASH" ]; then
+    echo "release-mac: signing DMG $dmg"
+    codesign --force --timestamp --sign "$DMG_SIGN_HASH" "$dmg"
+    codesign --verify --strict --verbose=2 "$dmg"
+  fi
   echo "release-mac: notarizing DMG $dmg"
   xcrun notarytool submit "$dmg" --wait --timeout 2h \
     --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
   echo "release-mac: stapling & validating DMG $dmg"
   xcrun stapler staple "$dmg"
   xcrun stapler validate "$dmg"
-  echo "release-mac: checking Gatekeeper assessment for $dmg"
-  spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+  if [ -n "$DMG_SIGN_HASH" ]; then
+    echo "release-mac: checking Gatekeeper assessment for $dmg"
+    spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+  fi
   write_sha256 "$dmg"
 done
 

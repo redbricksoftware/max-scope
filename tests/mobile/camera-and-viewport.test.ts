@@ -544,6 +544,92 @@ describe('CameraSourceManager', () => {
     expect(state.guidanceMessage?.toLowerCase()).toContain('photo import');
     manager.dispose();
   });
+
+  it('does not loop USB permission prompts or preempt in-flight activation on onDevicesChanged', async () => {
+    const needsPermissionScope: UsbMicroscopeDevice = { ...USB_SCOPE, hasPermission: false };
+    let resolvePermission!: (granted: boolean) => void;
+    const fake = createFakeAdapter({
+      builtIn: BUILT_IN_CAMERAS,
+      usbDevices: [needsPermissionScope],
+      usbSupported: true
+    });
+    vi.mocked(fake.adapter.requestUsbPermission).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolvePermission = resolve;
+        })
+    );
+
+    const manager = new CameraSourceManager({
+      adapter: fake.adapter,
+      preferences: new InMemoryPreferences(),
+      platform: { platform: 'android', isTablet: false }
+    });
+
+    await manager.refreshSources();
+    const pendingSelect = manager.selectSource(USB_SCOPE.id);
+    await vi.waitFor(() => {
+      expect(typeof resolvePermission).toBe('function');
+    });
+
+    // Device-change event during in-flight activation must NOT preempt or cancel it.
+    fake.emitUsbChange([needsPermissionScope]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    resolvePermission(false);
+    const deniedState = await pendingSelect;
+    expect(deniedState.status).toBe('permission-denied');
+    expect(fake.adapter.requestUsbPermission).toHaveBeenCalledTimes(1);
+
+    // Subsequent onDevicesChanged after denial must NOT re-trigger requestUsbPermission().
+    fake.emitUsbChange([needsPermissionScope]);
+    fake.emitUsbChange([needsPermissionScope]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(manager.getState().status).toBe('permission-denied');
+    expect(fake.adapter.requestUsbPermission).toHaveBeenCalledTimes(1);
+    manager.dispose();
+  });
+
+  it('routes iPadOS 17+ USB .external permission solely through requestCameraPermission', async () => {
+    const needsPermissionScope: UsbMicroscopeDevice = { ...USB_SCOPE, hasPermission: false };
+    const fakeDenied = createFakeAdapter({
+      builtIn: BUILT_IN_CAMERAS,
+      usbDevices: [needsPermissionScope],
+      usbSupported: true,
+      cameraPermission: true
+    });
+    const ipad: PlatformInfo = { platform: 'ios', isTablet: true, osVersion: 17 };
+    const manager = new CameraSourceManager({
+      adapter: fakeDenied.adapter,
+      preferences: new InMemoryPreferences(),
+      platform: ipad
+    });
+
+    await manager.refreshSources();
+    // Deny camera permission specifically when switching to the iPadOS .external microscope.
+    fakeDenied.setCameraPermission(false);
+    vi.mocked(fakeDenied.adapter.requestCameraPermission).mockClear();
+
+    const deniedState = await manager.selectSource(USB_SCOPE.id);
+    expect(fakeDenied.adapter.requestUsbPermission).not.toHaveBeenCalled();
+    expect(fakeDenied.adapter.requestCameraPermission).toHaveBeenCalledTimes(1);
+    expect(deniedState.status).toBe('permission-denied');
+    expect(deniedState.hasCameraPermission).toBe(false);
+    expect(deniedState.errorMessage).toContain('Settings → Camera');
+
+    // Granting camera permission updates hasCameraPermission and USB device hasPermission to true.
+    fakeDenied.setCameraPermission(true);
+    vi.mocked(fakeDenied.adapter.requestCameraPermission).mockClear();
+
+    const readyState = await manager.selectSource(USB_SCOPE.id);
+    expect(fakeDenied.adapter.requestUsbPermission).not.toHaveBeenCalled();
+    expect(fakeDenied.adapter.requestCameraPermission).toHaveBeenCalledTimes(1);
+    expect(readyState.status).toBe('ready');
+    expect(readyState.hasCameraPermission).toBe(true);
+    expect(readyState.activeSource?.hasPermission).toBe(true);
+    expect(readyState.sources.find((s) => s.id === USB_SCOPE.id)?.hasPermission).toBe(true);
+    manager.dispose();
+  });
 });
 
 describe('usb-microscope native bridge', () => {

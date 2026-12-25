@@ -21,6 +21,7 @@ private const val EVENT_DEVICES_CHANGED = "onDevicesChanged"
 class UsbMicroscopeModule : Module() {
   private val pendingLock = Any()
   private val pendingPermissions = mutableMapOf<String, MutableList<Promise>>()
+  private val receiverLock = Any()
   private var receiverRegistered = false
 
   private val usbReceiver = object : BroadcastReceiver() {
@@ -35,7 +36,11 @@ class UsbMicroscopeModule : Module() {
           if (device != null) {
             resolvePendingPromises(device.deviceName, granted)
           }
-          emitDevicesChanged()
+          // Only notify listeners on grant; emitting on denial can trigger a refresh loop
+          // and attach/detach broadcasts already cover physical device list changes.
+          if (granted) {
+            emitDevicesChanged()
+          }
         }
 
         UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
@@ -103,19 +108,25 @@ class UsbMicroscopeModule : Module() {
         list.add(promise)
       }
 
-      val permissionIntent = Intent(permissionAction(context)).apply {
-        setPackage(context.packageName)
+      try {
+        val permissionIntent = Intent(permissionAction(context)).apply {
+          setPackage(context.packageName)
+        }
+        // Android 12+ requires mutability so UsbManager can populate EXTRA_DEVICE and
+        // EXTRA_PERMISSION_GRANTED; Android 14+ forbids mutable PendingIntents with implicit intents,
+        // so the intent above is explicitly scoped to this app's package.
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        } else {
+          PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pendingIntent = PendingIntent.getBroadcast(context, target.deviceId, permissionIntent, flags)
+        usbManager.requestPermission(target, pendingIntent)
+      } catch (_: Exception) {
+        if (removePendingPromise(target.deviceName, promise)) {
+          promise.resolve(false)
+        }
       }
-      // Android 12+ requires mutability so UsbManager can populate EXTRA_DEVICE and
-      // EXTRA_PERMISSION_GRANTED; Android 14+ forbids mutable PendingIntents with implicit intents,
-      // so the intent above is explicitly scoped to this app's package.
-      val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-      } else {
-        PendingIntent.FLAG_UPDATE_CURRENT
-      }
-      val pendingIntent = PendingIntent.getBroadcast(context, target.deviceId, permissionIntent, flags)
-      usbManager.requestPermission(target, pendingIntent)
     }
   }
 
@@ -172,37 +183,41 @@ class UsbMicroscopeModule : Module() {
   }
 
   private fun registerUsbReceiver() {
-    val context = appContext.reactContext ?: return
-    if (receiverRegistered) {
-      return
+    synchronized(receiverLock) {
+      val context = appContext.reactContext ?: return
+      if (receiverRegistered) {
+        return
+      }
+      val filter = IntentFilter().apply {
+        addAction(permissionAction(context))
+        addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+        addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        context.registerReceiver(usbReceiver, filter)
+      }
+      receiverRegistered = true
     }
-    val filter = IntentFilter().apply {
-      addAction(permissionAction(context))
-      addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-      addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      context.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-    } else {
-      @Suppress("DEPRECATION")
-      context.registerReceiver(usbReceiver, filter)
-    }
-    receiverRegistered = true
   }
 
   private fun unregisterUsbReceiver() {
-    if (!receiverRegistered) {
-      return
-    }
-    val context = appContext.reactContext
-    if (context != null) {
-      try {
-        context.unregisterReceiver(usbReceiver)
-      } catch (_: IllegalArgumentException) {
-        // Receiver may already be unregistered by the system.
+    synchronized(receiverLock) {
+      if (!receiverRegistered) {
+        return
       }
+      val context = appContext.reactContext
+      if (context != null) {
+        try {
+          context.unregisterReceiver(usbReceiver)
+        } catch (_: IllegalArgumentException) {
+          // Receiver may already be unregistered by the system.
+        }
+      }
+      receiverRegistered = false
     }
-    receiverRegistered = false
   }
 
   private fun emitDevicesChanged() {
@@ -210,6 +225,17 @@ class UsbMicroscopeModule : Module() {
       EVENT_DEVICES_CHANGED,
       mapOf("devices" to listUvcDevices())
     )
+  }
+
+  private fun removePendingPromise(deviceId: String, promise: Promise): Boolean {
+    return synchronized(pendingLock) {
+      val list = pendingPermissions[deviceId] ?: return@synchronized false
+      val removed = list.remove(promise)
+      if (list.isEmpty()) {
+        pendingPermissions.remove(deviceId)
+      }
+      removed
+    }
   }
 
   private fun resolvePendingPromises(deviceId: String, granted: Boolean) {

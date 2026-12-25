@@ -121,6 +121,7 @@ export class CameraSourceManager {
   private preferencesLoaded = false;
   private refreshRequestId = 0;
   private streamRequestId = 0;
+  private activatingSourceId: string | null = null;
   private usbSubscription: EventSubscriptionLike | null = null;
   private usbSupportChecked = false;
   private disposed = false;
@@ -225,6 +226,9 @@ export class CameraSourceManager {
 
     if (!target) {
       await this.stopActiveSession();
+      if (isStale()) {
+        return this.getState();
+      }
       this.updateState({
         selectedSourceId: null,
         activeSource: null,
@@ -235,12 +239,18 @@ export class CameraSourceManager {
       return this.getState();
     }
 
-    // Preserve active live session when the selected source is still present and ready.
-    if (
+    // Preserve active, in-flight, or permission-denied state for the same target so
+    // device-change refreshes never preempt activation or loop permission prompts.
+    const isSameTarget = this.state.activeSource?.id === target.id;
+    const isSameTargetInFlight = this.activatingSourceId === target.id;
+    const isSameTargetReady =
+      isSameTarget &&
       this.state.status === 'ready' &&
-      this.state.activeSource?.id === target.id &&
-      (target.source === 'photo-import' || this.activeSession?.sourceId === target.id)
-    ) {
+      (target.source === 'photo-import' || this.activeSession?.sourceId === target.id);
+    const isSameTargetHeld =
+      isSameTarget &&
+      (this.state.status === 'initializing' || this.state.status === 'permission-denied');
+    if (isSameTargetReady || isSameTargetHeld || isSameTargetInFlight) {
       this.updateState({
         activeSource: { ...target },
         selectedSourceId: target.id
@@ -252,6 +262,9 @@ export class CameraSourceManager {
     const hasLiveCamera = sources.some((s) => s.source !== 'photo-import');
     if (!hasLiveCamera && this.preferredSourceId !== target.id) {
       await this.stopActiveSession();
+      if (isStale()) {
+        return this.getState();
+      }
       this.updateState({
         selectedSourceId: null,
         activeSource: null,
@@ -339,103 +352,127 @@ export class CameraSourceManager {
   ): Promise<CameraSourceState> {
     const requestId = ++this.streamRequestId;
     const isStale = () => this.disposed || requestId !== this.streamRequestId;
-
-    await this.stopActiveSession();
-    if (isStale()) {
-      return this.getState();
-    }
-
-    if (options.persistPreference) {
-      await this.persistPreference(target);
-      if (isStale()) {
-        return this.getState();
-      }
-    }
-
-    if (target.source === 'photo-import') {
-      this.updateState({
-        selectedSourceId: target.id,
-        activeSource: { ...target },
-        activeSession: null,
-        status: 'ready',
-        errorMessage: null
-      });
-      return this.getState();
-    }
-
-    this.updateState({
-      selectedSourceId: target.id,
-      activeSource: { ...target },
-      activeSession: null,
-      status: 'initializing',
-      errorMessage: null
-    });
-
-    if (target.source === 'usb-uvc' && target.hasPermission === false) {
-      const granted = await this.requestUsbPermission(target.id);
-      if (isStale()) {
-        return this.getState();
-      }
-      if (!granted) {
-        this.updateState({
-          activeSession: null,
-          status: 'permission-denied',
-          errorMessage:
-            'USB microscope permission was denied. Reconnect the microscope and grant USB access, or switch to the built-in camera.'
-        });
-        return this.getState();
-      }
-    }
-
-    const needsCameraPermission =
-      target.source === 'builtin-back' ||
-      target.source === 'builtin-front' ||
-      (target.source === 'usb-uvc' && this.platform.platform === 'ios');
-
-    if (needsCameraPermission) {
-      const allowed = await this.adapter.requestCameraPermission();
-      if (isStale()) {
-        return this.getState();
-      }
-      if (!allowed) {
-        this.updateState({
-          hasCameraPermission: false,
-          activeSession: null,
-          status: 'permission-denied',
-          errorMessage:
-            'Camera permission was denied. Enable camera access in device settings, or use photo import instead.'
-        });
-        return this.getState();
-      }
-      this.updateState({ hasCameraPermission: true });
-    }
+    this.activatingSourceId = target.id;
+    let activeTarget = target;
 
     try {
-      const session = await this.adapter.startStream(target);
+      await this.stopActiveSession();
       if (isStale()) {
-        await this.safeStop(session);
         return this.getState();
       }
 
-      this.activeSession = session;
-      this.updateState({
-        selectedSourceId: target.id,
-        activeSource: { ...target },
-        activeSession: session,
-        status: 'ready',
-        errorMessage: null
-      });
-      return this.getState();
-    } catch (err) {
-      if (isStale()) {
+      if (options.persistPreference) {
+        await this.persistPreference(activeTarget);
+        if (isStale()) {
+          return this.getState();
+        }
+      }
+
+      if (activeTarget.source === 'photo-import') {
+        this.updateState({
+          selectedSourceId: activeTarget.id,
+          activeSource: { ...activeTarget },
+          activeSession: null,
+          status: 'ready',
+          errorMessage: null
+        });
         return this.getState();
       }
+
       this.updateState({
+        selectedSourceId: activeTarget.id,
+        activeSource: { ...activeTarget },
         activeSession: null,
-        status: 'error',
-        errorMessage: formatErrorMessage(err, 'Unable to start selected camera source.')
+        status: 'initializing',
+        errorMessage: null
       });
-      return this.getState();
+
+      if (
+        activeTarget.source === 'usb-uvc' &&
+        this.platform.platform === 'android' &&
+        activeTarget.hasPermission === false
+      ) {
+        const granted = await this.requestUsbPermission(activeTarget.id);
+        if (isStale()) {
+          return this.getState();
+        }
+        if (!granted) {
+          this.updateState({
+            activeSession: null,
+            status: 'permission-denied',
+            errorMessage:
+              'USB microscope permission was denied. Reconnect the microscope and grant USB access, or switch to the built-in camera.'
+          });
+          return this.getState();
+        }
+        activeTarget = { ...activeTarget, hasPermission: true };
+      }
+
+      const needsCameraPermission =
+        activeTarget.source === 'builtin-back' ||
+        activeTarget.source === 'builtin-front' ||
+        (activeTarget.source === 'usb-uvc' && this.platform.platform === 'ios');
+
+      if (needsCameraPermission) {
+        const allowed = await this.adapter.requestCameraPermission();
+        if (isStale()) {
+          return this.getState();
+        }
+        if (!allowed) {
+          this.updateState({
+            hasCameraPermission: false,
+            activeSession: null,
+            status: 'permission-denied',
+            errorMessage:
+              'Camera permission was denied. Enable camera access in Settings → Camera, or use photo import instead.'
+          });
+          return this.getState();
+        }
+        if (activeTarget.source === 'usb-uvc' && activeTarget.hasPermission === false) {
+          activeTarget = { ...activeTarget, hasPermission: true };
+          this.updateState({
+            hasCameraPermission: true,
+            sources: this.state.sources.map((device) =>
+              device.id === activeTarget.id ? { ...device, hasPermission: true } : device
+            ),
+            activeSource: { ...activeTarget }
+          });
+        } else {
+          this.updateState({ hasCameraPermission: true });
+        }
+      }
+
+      try {
+        const session = await this.adapter.startStream(activeTarget);
+        if (isStale()) {
+          await this.safeStop(session);
+          return this.getState();
+        }
+
+        this.activeSession = session;
+        this.updateState({
+          selectedSourceId: activeTarget.id,
+          activeSource: { ...activeTarget },
+          activeSession: session,
+          status: 'ready',
+          errorMessage: null
+        });
+        return this.getState();
+      } catch (err) {
+        if (isStale()) {
+          return this.getState();
+        }
+        this.updateState({
+          activeSession: null,
+          status: 'error',
+          errorMessage: formatErrorMessage(err, 'Unable to start selected camera source.')
+        });
+        return this.getState();
+      }
+    } finally {
+      if (requestId === this.streamRequestId) {
+        this.activatingSourceId = null;
+      }
     }
   }
 

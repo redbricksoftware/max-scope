@@ -85,8 +85,15 @@ describe('apps/mobile Expo configuration and branding', () => {
 
   it('configures package.json, tsconfig.json, babel.config.js, metro.config.js, and App.tsx for the monorepo', () => {
     const pkg = readJson<{
+      main?: string;
       dependencies: Record<string, string>;
     }>(resolve(MOBILE_DIR, 'package.json'));
+
+    expect(pkg.main).toBe('index.ts');
+    expect(existsSync(resolve(MOBILE_DIR, 'index.ts'))).toBe(true);
+    expect(readFileSync(resolve(MOBILE_DIR, 'index.ts'), 'utf8')).toContain(
+      'registerRootComponent(App)'
+    );
 
     expect(pkg.dependencies.expo).toMatch(/^~52\./);
     expect(pkg.dependencies['react-native']).toMatch(/^0\.76\./);

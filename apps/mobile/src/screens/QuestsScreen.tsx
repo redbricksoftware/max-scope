@@ -141,6 +141,7 @@ export function QuestsScreen({
   const mountedRef = useRef(true);
   const activeVerifyKeyRef = useRef<string | null>(null);
   const verifyingInFlightRef = useRef<Set<string>>(new Set());
+  const savingQuestRef = useRef(false);
 
   activeVerifyKeyRef.current = verifyTarget
     ? `${verifyTarget.questId}:${verifyTarget.stepId}`
@@ -276,7 +277,17 @@ export function QuestsScreen({
     setDraftSteps((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)));
   };
 
+  const closeEditorModal = () => {
+    if (savingQuestRef.current) {
+      return;
+    }
+    setEditorOpen(false);
+  };
+
   const handleSaveQuest = async () => {
+    if (savingQuestRef.current) {
+      return;
+    }
     const title = draftTitle.trim();
     if (!title) {
       setEditorError('Please enter a quest title.');
@@ -295,6 +306,7 @@ export function QuestsScreen({
       return;
     }
 
+    savingQuestRef.current = true;
     setEditorError(null);
     setSavingQuest(true);
     try {
@@ -315,6 +327,7 @@ export function QuestsScreen({
         setEditorError(formatMobileError(err, 'Could not save custom quest.'));
       }
     } finally {
+      savingQuestRef.current = false;
       if (mountedRef.current) {
         setSavingQuest(false);
       }
@@ -859,7 +872,7 @@ export function QuestsScreen({
       <Modal
         visible={editorOpen}
         animationType="slide"
-        onRequestClose={() => setEditorOpen(false)}
+        onRequestClose={closeEditorModal}
         presentationStyle="fullScreen"
       >
         <SafeAreaView style={styles.modalSafe} edges={['top', 'bottom', 'left', 'right']}>
@@ -872,8 +885,9 @@ export function QuestsScreen({
                 {editingQuestId ? 'Edit Custom Quest' : 'Create Custom Quest'}
               </Text>
               <TouchableOpacity
-                style={styles.modalCloseButton}
-                onPress={() => setEditorOpen(false)}
+                style={[styles.modalCloseButton, savingQuest && styles.disabledButton]}
+                disabled={savingQuest}
+                onPress={closeEditorModal}
                 accessibilityRole="button"
                 accessibilityLabel="Close quest editor"
               >
@@ -1001,8 +1015,9 @@ export function QuestsScreen({
 
             <View style={styles.modalFooter}>
               <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => setEditorOpen(false)}
+                style={[styles.cancelButton, savingQuest && styles.disabledButton]}
+                disabled={savingQuest}
+                onPress={closeEditorModal}
                 accessibilityRole="button"
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>

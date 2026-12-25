@@ -50,7 +50,7 @@ export interface DiscoveryCardProps {
   guessFirstMode?: boolean;
   onOpenSettings: () => void;
   onSpecimenUpdated: (specimen: Specimen) => void;
-  onQuestVerified?: (quest: QuestWithProgress, specimen: Specimen) => void;
+  onQuestVerified?: (quest: QuestWithProgress, specimen?: Specimen) => void;
 }
 
 interface QuestStepFeedback {
@@ -157,6 +157,10 @@ export function DiscoveryCard({
 
   const mountedRef = useRef(true);
   const activeSpecimenIdRef = useRef(specimen.id);
+  const identifyingInFlightRef = useRef<Set<string>>(new Set());
+  const revealingInFlightRef = useRef<Set<string>>(new Set());
+  const checkingQuestInFlightRef = useRef<Set<string>>(new Set());
+  const sendingChatInFlightRef = useRef<Set<string>>(new Set());
   activeSpecimenIdRef.current = specimen.id;
 
   useEffect(() => {
@@ -206,10 +210,11 @@ export function DiscoveryCard({
     const targetId = specimen.id;
     const targetFileName = specimen.fileName;
     const targetMimeType = specimen.mimeType;
-    if (identifyingById[targetId]) {
+    if (identifyingInFlightRef.current.has(targetId) || identifyingById[targetId]) {
       return;
     }
 
+    identifyingInFlightRef.current.add(targetId);
     clearSpecimenError(targetId);
     setIdentifyingById((prev) => addFlag(prev, targetId));
     try {
@@ -259,6 +264,7 @@ export function DiscoveryCard({
         );
       }
     } finally {
+      identifyingInFlightRef.current.delete(targetId);
       if (mountedRef.current) {
         setIdentifyingById((prev) => removeFlag(prev, targetId));
       }
@@ -279,10 +285,11 @@ export function DiscoveryCard({
       return;
     }
     const targetId = specimen.id;
-    if (revealingById[targetId]) {
+    if (revealingInFlightRef.current.has(targetId) || revealingById[targetId]) {
       return;
     }
 
+    revealingInFlightRef.current.add(targetId);
     clearSpecimenError(targetId);
     setRevealingById((prev) => addFlag(prev, targetId));
     try {
@@ -308,6 +315,7 @@ export function DiscoveryCard({
         );
       }
     } finally {
+      revealingInFlightRef.current.delete(targetId);
       if (mountedRef.current) {
         setRevealingById((prev) => removeFlag(prev, targetId));
       }
@@ -322,10 +330,11 @@ export function DiscoveryCard({
     const targetSpecimen = specimen;
     const targetId = targetSpecimen.id;
     const feedbackKey = `${targetId}:${targetQuestStep.questId}:${targetQuestStep.stepId}`;
-    if (checkingQuestById[targetId]) {
+    if (checkingQuestInFlightRef.current.has(targetId) || checkingQuestById[targetId]) {
       return;
     }
 
+    checkingQuestInFlightRef.current.add(targetId);
     clearSpecimenError(targetId);
     setCheckingQuestById((prev) => addFlag(prev, targetId));
     try {
@@ -362,7 +371,7 @@ export function DiscoveryCard({
           ...(fresh ? { specimenId: targetId } : {}),
           verifiedByAI: true
         });
-        onQuestVerified?.(updatedQuest, fresh ?? targetSpecimen);
+        onQuestVerified?.(updatedQuest, fresh ?? undefined);
       }
     } catch (err) {
       if (mountedRef.current && activeSpecimenIdRef.current === targetId) {
@@ -372,6 +381,7 @@ export function DiscoveryCard({
         );
       }
     } finally {
+      checkingQuestInFlightRef.current.delete(targetId);
       if (mountedRef.current) {
         setCheckingQuestById((prev) => removeFlag(prev, targetId));
       }
@@ -386,10 +396,11 @@ export function DiscoveryCard({
     }
     const targetId = specimen.id;
     const baseHistory = specimen.chatHistory;
-    if (sendingChatById[targetId]) {
+    if (sendingChatInFlightRef.current.has(targetId) || sendingChatById[targetId]) {
       return;
     }
 
+    sendingChatInFlightRef.current.add(targetId);
     clearSpecimenError(targetId);
     setSendingChatById((prev) => addFlag(prev, targetId));
     try {
@@ -434,6 +445,7 @@ export function DiscoveryCard({
         );
       }
     } finally {
+      sendingChatInFlightRef.current.delete(targetId);
       if (mountedRef.current) {
         setSendingChatById((prev) => removeFlag(prev, targetId));
       }

@@ -64,7 +64,7 @@ export interface FieldNotebookScreenProps {
   onOpenSettings: () => void;
   onSpecimenUpdated: (specimen: Specimen) => void;
   onSpecimenDeleted: (specimenId: string) => void;
-  onQuestVerified?: (quest: QuestWithProgress, specimen: Specimen) => void;
+  onQuestVerified?: (quest: QuestWithProgress, specimen?: Specimen) => void;
 }
 
 const FILTER_OPTIONS: ReadonlyArray<{ value: NotebookFilter; label: string }> = [
@@ -89,7 +89,7 @@ interface SpecimenDetailModalProps {
   onOpenSettings: () => void;
   onSpecimenUpdated: (specimen: Specimen) => void;
   onSpecimenDeleted: (specimenId: string) => void;
-  onQuestVerified?: (quest: QuestWithProgress, specimen: Specimen) => void;
+  onQuestVerified?: (quest: QuestWithProgress, specimen?: Specimen) => void;
 }
 
 function SpecimenDetailModal({

@@ -125,4 +125,33 @@ describe('apps/mobile Expo configuration and branding', () => {
     const appTsx = readFileSync(resolve(MOBILE_DIR, 'App.tsx'), 'utf8');
     expect(appTsx).toContain('Max-Scope');
   });
+
+  it('resolves all app.json asset paths and includes native UsbMicroscope podspec and gradle files', () => {
+    const appJson = readJson<{
+      expo: {
+        icon: string;
+        splash?: { image?: string };
+        android?: { adaptiveIcon?: { foregroundImage?: string } };
+      };
+    }>(resolve(MOBILE_DIR, 'app.json'));
+
+    for (const relPath of [
+      appJson.expo.icon,
+      appJson.expo.splash?.image,
+      appJson.expo.android?.adaptiveIcon?.foregroundImage
+    ]) {
+      expect(typeof relPath).toBe('string');
+      expect(existsSync(resolve(MOBILE_DIR, relPath!))).toBe(true);
+    }
+
+    const podspecPath = resolve(MOBILE_DIR, 'modules/usb-microscope/ios/UsbMicroscope.podspec');
+    const gradlePath = resolve(MOBILE_DIR, 'modules/usb-microscope/android/build.gradle');
+    expect(existsSync(podspecPath)).toBe(true);
+    expect(existsSync(gradlePath)).toBe(true);
+
+    expect(readFileSync(podspecPath, 'utf8')).toContain("s.name           = 'UsbMicroscope'");
+    const gradle = readFileSync(gradlePath, 'utf8');
+    expect(gradle).toContain("group = 'com.maxscope.usbmicroscope'");
+    expect(gradle).toContain('namespace "com.maxscope.usbmicroscope"');
+  });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Specimen } from '@max-scope/core';
 import { STARTER_QUESTS } from '@max-scope/core';
 import {
+  base64ToBytes,
   createExpoFileSystemAdapter,
   type FileSystemAdapter
 } from '../../apps/mobile/src/storage/adapters';
@@ -527,5 +528,12 @@ describe('createExpoFileSystemAdapter().moveFile', () => {
     } finally {
       vi.doUnmock('expo-file-system');
     }
+  });
+
+  it('validates base64ToBytes length and characters in c2/c3 positions', () => {
+    expect(() => base64ToBytes('A')).toThrow('Invalid base64 input.');
+    expect(() => base64ToBytes('AA$A')).toThrow('Invalid base64 input.');
+    expect(() => base64ToBytes('AAA$')).toThrow('Invalid base64 input.');
+    expect(Array.from(base64ToBytes('AQID'))).toEqual([1, 2, 3]);
   });
 });

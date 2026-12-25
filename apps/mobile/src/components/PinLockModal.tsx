@@ -133,7 +133,11 @@ export function PinLockModal({
       visible={visible}
       animationType="slide"
       presentationStyle="fullScreen"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!resetting) {
+          onClose?.();
+        }
+      }}
     >
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
         <View style={styles.header}>
@@ -148,8 +152,13 @@ export function PinLockModal({
           </View>
           {onClose ? (
             <TouchableOpacity
-              style={styles.closeButton}
-              onPress={onClose}
+              style={[styles.closeButton, resetting && { opacity: 0.4 }]}
+              disabled={resetting}
+              onPress={() => {
+                if (!resetting) {
+                  onClose();
+                }
+              }}
               accessibilityRole="button"
               accessibilityLabel="Cancel and leave Settings"
             >

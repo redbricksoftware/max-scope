@@ -1,6 +1,11 @@
 import { Camera } from 'expo-camera';
 import { UsbMicroscopeNative } from '../../modules/usb-microscope';
-import { joinUri, normalizeDirUri, type FileSystemAdapter } from '../storage/adapters';
+import {
+  generateUuid,
+  joinUri,
+  normalizeDirUri,
+  type FileSystemAdapter
+} from '../storage/adapters';
 import type {
   ActiveCameraSession,
   NativeCameraAdapter,
@@ -109,7 +114,14 @@ export function createFilePreferencesAdapter(
 
   const writeAll = async (data: Record<string, string>): Promise<void> => {
     await fs.ensureDir(normalizedRoot);
-    await fs.writeText(prefsUri, JSON.stringify(data, null, 2));
+    const tempUri = `${prefsUri}.tmp-${Date.now()}-${generateUuid()}`;
+    try {
+      await fs.writeText(tempUri, JSON.stringify(data, null, 2));
+      await fs.moveFile(tempUri, prefsUri);
+    } catch (error) {
+      await fs.deleteFile(tempUri).catch(() => undefined);
+      throw error;
+    }
   };
 
   return {

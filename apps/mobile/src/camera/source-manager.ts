@@ -149,7 +149,7 @@ export class CameraSourceManager {
         if (this.disposed || !this.isPlatformUsbEligible()) {
           return;
         }
-        void this.refreshSources();
+        void this.refreshSources().catch(() => undefined);
       });
     }
   }
@@ -342,7 +342,8 @@ export class CameraSourceManager {
     this.streamRequestId += 1;
     this.usbSubscription?.remove();
     this.usbSubscription = null;
-    void this.stopActiveSession();
+    this.state = { ...this.state, activeSession: null };
+    void this.stopActiveSession().catch(() => undefined);
     this.listeners.clear();
   }
 
@@ -424,7 +425,9 @@ export class CameraSourceManager {
             activeSession: null,
             status: 'permission-denied',
             errorMessage:
-              'Camera permission was denied. Enable camera access in Settings → Camera, or use photo import instead.'
+              this.platform.platform === 'android'
+                ? 'Camera permission was denied. Enable camera access in App Info → Permissions → Camera, or use photo import instead.'
+                : 'Camera permission was denied. Enable camera access in Settings → Camera, or use photo import instead.'
           });
           return this.getState();
         }
@@ -488,7 +491,7 @@ export class CameraSourceManager {
       if (idMatch) {
         if (idMatch.name !== this.preferredSourceLabel) {
           this.preferredSourceLabel = idMatch.name;
-          void this.preferences.setItem(PREF_KEYS.sourceLabel, idMatch.name);
+          void this.preferences.setItem(PREF_KEYS.sourceLabel, idMatch.name).catch(() => undefined);
         }
         return idMatch;
       }
@@ -499,7 +502,7 @@ export class CameraSourceManager {
       if (labelMatch) {
         // Refresh stored ID when a USB device re-enumerates under a new ID.
         this.preferredSourceId = labelMatch.id;
-        void this.preferences.setItem(PREF_KEYS.sourceId, labelMatch.id);
+        void this.preferences.setItem(PREF_KEYS.sourceId, labelMatch.id).catch(() => undefined);
         return labelMatch;
       }
     }

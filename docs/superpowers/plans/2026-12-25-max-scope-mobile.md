@@ -243,7 +243,7 @@
 **Files:**
 - Create: `apps/mobile/src/components/DiscoveryCard.tsx` (Guess-First mode, reveal answer, age-level re-explain, cool facts, look closer, follow-up Q&A)
 - Create: `apps/mobile/src/screens/FieldNotebookScreen.tsx` (gallery grid, search, filter chips, detail modal, share sheet, delete confirmation)
-- Create: `apps/mobile/src/screens/QuestsScreen.tsx` (5 starter quests, progress badges, custom quest create/edit/delete, jump-to-capture active step, AI photo verification)
+- Create: `apps/mobile/src/screens/QuestsScreen.tsx` (4 starter quests, progress badges, custom quest create/edit/delete, jump-to-capture active step, AI photo verification)
 - Create: `apps/mobile/src/screens/notebook-logic.ts` (pure filter/sort/spoiler-safe card label helpers)
 - Test: `tests/mobile/notebook-logic.test.ts`
 

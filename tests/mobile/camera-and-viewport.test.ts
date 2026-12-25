@@ -695,4 +695,103 @@ describe('usb-microscope native bridge', () => {
     sub.remove();
     expect(removeSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('returns a no-op subscription when native addListener returns nullish', () => {
+    const bridge = createUsbMicroscopeNative({
+      isUsbUvcSupported: async () => true,
+      listUsbDevices: async () => [],
+      requestPermission: async () => true,
+      addListener: () => undefined as unknown as { remove: () => void }
+    });
+
+    const sub = bridge.addDeviceChangeListener(() => undefined);
+    expect(() => sub.remove()).not.toThrow();
+  });
+
+  it('clears activeSession on dispose and shows Android camera settings wording on denial', async () => {
+    const fake = createFakeAdapter({
+      builtIn: [
+        { id: 'builtin-back', name: 'Back Camera', source: 'builtin-back', hasPermission: true }
+      ],
+      usbSupported: false,
+      cameraPermission: false
+    });
+    const prefs = new InMemoryPreferences();
+    const manager = new CameraSourceManager({
+      adapter: fake.adapter,
+      preferences: prefs,
+      platform: {
+        platform: 'android',
+        isTablet: false,
+        osVersion: 34
+      }
+    });
+
+    const denied = await manager.refreshSources();
+    expect(denied.status).toBe('permission-denied');
+    expect(denied.errorMessage).toContain('App Info → Permissions → Camera');
+
+    fake.setCameraPermission(true);
+    const active = await manager.selectSource('builtin-back');
+    expect(active.activeSession).not.toBeNull();
+
+    manager.dispose();
+    expect(manager.getState().activeSession).toBeNull();
+  });
+
+  it('writes preferences atomically via temp file + moveFile', async () => {
+    vi.resetModules();
+    vi.doMock('expo-camera', () => ({ Camera: {} }));
+    try {
+      const { createFilePreferencesAdapter } = await import(
+        '../../apps/mobile/src/camera/expo-camera-adapter'
+      );
+      const files = new Map<string, string>();
+      const ops: string[] = [];
+      const fs = {
+        async readText(uri: string) {
+          return files.get(uri) ?? null;
+        },
+        async writeText(uri: string, content: string) {
+          ops.push(`write:${uri}`);
+          files.set(uri, content);
+        },
+        async writeBytes() {
+          throw new Error('unused');
+        },
+        async readBytes() {
+          return null;
+        },
+        async deleteFile(uri: string) {
+          files.delete(uri);
+        },
+        async moveFile(fromUri: string, toUri: string) {
+          ops.push(`move:${fromUri}->${toUri}`);
+          const value = files.get(fromUri);
+          if (value === undefined) {
+            throw new Error(`missing:${fromUri}`);
+          }
+          files.set(toUri, value);
+          files.delete(fromUri);
+        },
+        async ensureDir() {
+          return undefined;
+        },
+        async exists(uri: string) {
+          return files.has(uri);
+        }
+      };
+
+      const prefs = createFilePreferencesAdapter(fs, 'file:///app/data');
+      await prefs.setItem('camera.preferredSourceId', 'builtin-back');
+
+      expect(await prefs.getItem('camera.preferredSourceId')).toBe('builtin-back');
+      expect(ops[0]).toMatch(/^write:file:\/\/\/app\/data\/camera-prefs\.json\.tmp-/);
+      expect(ops[1]).toMatch(
+        /^move:file:\/\/\/app\/data\/camera-prefs\.json\.tmp-.*->file:\/\/\/app\/data\/camera-prefs\.json$/
+      );
+    } finally {
+      vi.doUnmock('expo-camera');
+    }
+  });
 });

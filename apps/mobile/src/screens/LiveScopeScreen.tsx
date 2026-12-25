@@ -271,6 +271,8 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
     const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const activeRecordingSessionRef = useRef<RecordingSession | null>(null);
     const activeRecordPromiseRef = useRef<Promise<void> | null>(null);
+    const checkingQuestInFlightRef = useRef<Set<string>>(new Set());
+    const sendingChatInFlightRef = useRef<Set<string>>(new Set());
     const lastPinchDistRef = useRef<number | null>(null);
     const lastPanRef = useRef({ x: 0, y: 0 });
     const wasMultiTouchRef = useRef(false);
@@ -392,7 +394,9 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
       const unsubscribe = sourceManager.subscribe((next) => {
         setSourceState(next);
       });
-      void sourceManager.refreshSources();
+      void sourceManager.refreshSources().catch((err) => {
+        setStatusBanner(formatErrorMessage(err, 'Could not detect camera sources.'));
+      });
       return () => {
         unsubscribe();
         clearRecordingTimer();
@@ -454,8 +458,10 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             }
 
             if (wasMultiTouchRef.current) {
+              lastPinchDistRef.current = null;
               return;
             }
+            lastPinchDistRef.current = null;
 
             const deltaX = gestureState.dx - lastPanRef.current.x;
             const deltaY = gestureState.dy - lastPanRef.current.y;
@@ -647,6 +653,13 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           return;
         }
         const base64 = normalized.base64 ?? (await readUriAsBase64(normalized.uri));
+        await savePhotoAndOpenSheet({
+          base64,
+          width: normalized.width,
+          height: normalized.height,
+          title: normalized.title || undefined,
+          autoIdentify: false
+        });
         setImportedPreview({
           uri: normalized.uri,
           base64,
@@ -655,14 +668,6 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           height: normalized.height
         });
         setViewport(resetViewport());
-
-        await savePhotoAndOpenSheet({
-          base64,
-          width: normalized.width,
-          height: normalized.height,
-          title: normalized.title || undefined,
-          autoIdentify: false
-        });
       } catch (err) {
         setStatusBanner(formatErrorMessage(err, 'Could not import photo from your library.'));
       }
@@ -677,20 +682,24 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           }
         }
         const prevSourceId = sourceState.activeSource?.id;
-        if (source.id === prevSourceId) {
-          await sourceManager.selectSource(source.id);
+        try {
+          if (source.id === prevSourceId) {
+            await sourceManager.selectSource(source.id);
+            if (source.source === 'photo-import') {
+              await handleImportPhoto();
+            }
+            return;
+          }
+          const nextState = await sourceManager.selectSource(source.id);
+          if (nextState.activeSource?.id !== prevSourceId) {
+            setCameraMountError(null);
+            setCameraReady(false);
+          }
           if (source.source === 'photo-import') {
             await handleImportPhoto();
           }
-          return;
-        }
-        const nextState = await sourceManager.selectSource(source.id);
-        if (nextState.activeSource?.id !== prevSourceId) {
-          setCameraMountError(null);
-          setCameraReady(false);
-        }
-        if (source.source === 'photo-import') {
-          await handleImportPhoto();
+        } catch (err) {
+          setStatusBanner(formatErrorMessage(err, 'Could not switch camera source.'));
         }
       },
       [confirmLeaveIfRecording, handleImportPhoto, sourceManager, sourceState.activeSource?.id]
@@ -910,9 +919,10 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         return;
       }
       const targetSpecimenId = targetSpecimen.id;
-      if (checkingQuestById[targetSpecimenId]) {
+      if (checkingQuestInFlightRef.current.has(targetSpecimenId) || checkingQuestById[targetSpecimenId]) {
         return;
       }
+      checkingQuestInFlightRef.current.add(targetSpecimenId);
       if (sheetSpecimenIdRef.current === targetSpecimenId) {
         setSheetError(null);
       }
@@ -940,20 +950,22 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         }
 
         if (result.matches) {
+          const fresh = await storage.getSpecimen(targetSpecimenId);
           const updatedQuest = await storage.setQuestStepCompletion({
             questId: activeQuestStep.questId,
             stepId: activeQuestStep.stepId,
             completed: true,
-            specimenId: targetSpecimenId,
+            ...(fresh ? { specimenId: targetSpecimenId } : {}),
             verifiedByAI: true
           });
-          onQuestVerified?.(updatedQuest, targetSpecimen);
+          onQuestVerified?.(updatedQuest, fresh ?? undefined);
         }
       } catch (err) {
         if (sheetSpecimenIdRef.current === targetSpecimenId) {
           setSheetError(formatErrorMessage(err, 'Could not check this quest step right now.'));
         }
       } finally {
+        checkingQuestInFlightRef.current.delete(targetSpecimenId);
         setCheckingQuestById((prev) => removeSpecimenFlag(prev, targetSpecimenId));
       }
     }, [
@@ -975,9 +987,10 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           return false;
         }
         const targetSpecimenId = targetSpecimen.id;
-        if (sendingChatById[targetSpecimenId]) {
+        if (sendingChatInFlightRef.current.has(targetSpecimenId) || sendingChatById[targetSpecimenId]) {
           return false;
         }
+        sendingChatInFlightRef.current.add(targetSpecimenId);
         if (sheetSpecimenIdRef.current === targetSpecimenId) {
           setSheetError(null);
         }
@@ -1020,6 +1033,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           }
           return false;
         } finally {
+          sendingChatInFlightRef.current.delete(targetSpecimenId);
           setSendingChatById((prev) => removeSpecimenFlag(prev, targetSpecimenId));
         }
       },
@@ -1037,9 +1051,17 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             return;
           }
         }
+        if (
+          nextMode === 'video' &&
+          microphonePermission &&
+          !microphonePermission.granted &&
+          microphonePermission.canAskAgain
+        ) {
+          await requestMicrophonePermission().catch(() => undefined);
+        }
         setCaptureMode(nextMode);
       },
-      [captureMode, confirmLeaveIfRecording]
+      [captureMode, confirmLeaveIfRecording, microphonePermission, requestMicrophonePermission]
     );
 
     const isPhotoImportSource = sourceState.activeSource?.source === 'photo-import';
@@ -1063,17 +1085,21 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
 
     const handlePermissionPrimaryAction = useCallback(
       async (action: 'request-permission' | 'open-settings' | null) => {
-        if (isUsbPermissionDenied && sourceState.activeSource) {
-          await sourceManager.selectSource(sourceState.activeSource.id);
-          return;
-        }
-        if (action === 'open-settings') {
-          await Linking.openSettings().catch(() => undefined);
-          return;
-        }
-        const response = await requestCameraPermission();
-        if (response.granted) {
-          await sourceManager.refreshSources();
+        try {
+          if (isUsbPermissionDenied && sourceState.activeSource) {
+            await sourceManager.selectSource(sourceState.activeSource.id);
+            return;
+          }
+          if (action === 'open-settings') {
+            await Linking.openSettings().catch(() => undefined);
+            return;
+          }
+          const response = await requestCameraPermission();
+          if (response.granted) {
+            await sourceManager.refreshSources();
+          }
+        } catch (err) {
+          setStatusBanner(formatErrorMessage(err, 'Could not update camera permission.'));
         }
       },
       [isUsbPermissionDenied, requestCameraPermission, sourceManager, sourceState.activeSource]
@@ -1168,9 +1194,17 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           {showPermissionRecovery ? (
             <View style={styles.recoveryCard}>
               <View style={styles.recoveryIconWrap}>
-                <Camera size={32} color={theme.colors.teal} />
+                {isUsbPermissionDenied ? (
+                  <Usb size={32} color={theme.colors.teal} />
+                ) : (
+                  <Camera size={32} color={theme.colors.teal} />
+                )}
               </View>
-              <Text style={styles.recoveryTitle}>{permissionRecovery.title || 'Camera Access Needed'}</Text>
+              <Text style={styles.recoveryTitle}>
+                {isUsbPermissionDenied
+                  ? 'USB Microscope Access Needed'
+                  : permissionRecovery.title || 'Camera Access Needed'}
+              </Text>
               <Text style={styles.recoveryMessage}>
                 {sourceState.status === 'permission-denied' && sourceState.errorMessage
                   ? sourceState.errorMessage
@@ -1287,6 +1321,15 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                 width={previewSize.width}
                 height={previewSize.height}
               />
+
+              {sourceState.activeSource?.source === 'usb-uvc' ? (
+                <View style={styles.usbFallbackBanner} pointerEvents="none" accessibilityLiveRegion="polite">
+                  <Usb size={14} color="#FDE68A" />
+                  <Text style={styles.usbFallbackText}>
+                    USB microscope detected — using built-in camera preview until native UVC video frame view is wired
+                  </Text>
+                </View>
+              ) : null}
 
               {/* Recording indicator */}
               {isRecording ? (
@@ -1686,6 +1729,24 @@ const styles = StyleSheet.create({
     ...theme.typography.body,
     fontWeight: '700',
     color: theme.colors.slate
+  },
+  usbFallbackBanner: {
+    position: 'absolute',
+    bottom: theme.spacing.md,
+    left: theme.spacing.md,
+    right: theme.spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    borderRadius: theme.radii.md,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs
+  },
+  usbFallbackText: {
+    ...theme.typography.caption,
+    color: '#FDE68A',
+    flex: 1
   },
   recordingBadge: {
     position: 'absolute',

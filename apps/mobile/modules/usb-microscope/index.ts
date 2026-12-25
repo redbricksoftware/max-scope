@@ -166,9 +166,13 @@ export function createUsbMicroscopeNative(
         return NOOP_SUBSCRIPTION;
       }
       try {
-        return mod.addListener(DEVICES_CHANGED_EVENT, (payload) => {
+        const sub = mod.addListener(DEVICES_CHANGED_EVENT, (payload) => {
           listener(sanitizeDevices(payload?.devices));
         });
+        if (!sub || typeof sub.remove !== 'function') {
+          return NOOP_SUBSCRIPTION;
+        }
+        return sub;
       } catch {
         return NOOP_SUBSCRIPTION;
       }

@@ -406,6 +406,7 @@ export function SettingsScreen({
       if (!mountedRef.current) {
         return;
       }
+      fetchedLiveRef.current.add(selectedProvider);
       onSettingsUpdated(updated);
       setApiKeyDrafts((prev) => ({ ...prev, [selectedProvider]: '' }));
       setAiStatus({
@@ -965,9 +966,13 @@ export function SettingsScreen({
                   return (
                     <TouchableOpacity
                       key={provider.id}
-                      style={[styles.providerCard, selected && styles.providerCardSelected]}
+                      style={[
+                        styles.providerCard,
+                        selected && styles.providerCardSelected,
+                        busyAction !== null && styles.disabled
+                      ]}
                       onPress={() => void handleSelectProvider(provider.id)}
-                      disabled={busyAction === 'provider'}
+                      disabled={busyAction !== null}
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
                     >
@@ -1203,7 +1208,7 @@ export function SettingsScreen({
                         : `${activeProviderMeta.name} requires an API key to list live models. Showing suggested defaults.`}
               </Text>
 
-              {groupedModels.recommended.length === 0 ? (
+              {selectedProvider === 'openai' && groupedModels.recommended.length === 0 ? (
                 <View style={styles.tipBanner}>
                   <Text style={styles.tipText}>{OPENAI_MICROSCOPE_TIP}</Text>
                 </View>

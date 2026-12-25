@@ -139,13 +139,10 @@ export function QuestsScreen({
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
-  const activeVerifyKeyRef = useRef<string | null>(null);
+  const verifySessionSeqRef = useRef(0);
+  const activeVerifySessionRef = useRef<number | null>(null);
   const verifyingInFlightRef = useRef<Set<string>>(new Set());
   const savingQuestRef = useRef(false);
-
-  activeVerifyKeyRef.current = verifyTarget
-    ? `${verifyTarget.questId}:${verifyTarget.stepId}`
-    : null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -335,7 +332,8 @@ export function QuestsScreen({
   };
 
   const openVerifyModal = (target: VerifyTarget) => {
-    activeVerifyKeyRef.current = `${target.questId}:${target.stepId}`;
+    verifySessionSeqRef.current += 1;
+    activeVerifySessionRef.current = verifySessionSeqRef.current;
     setVerifyTarget(target);
     setVerifyFeedback(null);
     setVerifyError(null);
@@ -343,7 +341,7 @@ export function QuestsScreen({
   };
 
   const closeVerifyModal = () => {
-    activeVerifyKeyRef.current = null;
+    activeVerifySessionRef.current = null;
     setVerifyTarget(null);
     setVerifyFeedback(null);
     setVerifyError(null);
@@ -352,17 +350,17 @@ export function QuestsScreen({
 
   const handleVerifyWithSpecimen = async (specimen: Specimen) => {
     const target = verifyTarget;
-    if (!target || !hasApiKey) {
+    const sessionId = activeVerifySessionRef.current;
+    if (!target || sessionId === null || !hasApiKey) {
       return;
     }
-    const targetKey = `${target.questId}:${target.stepId}`;
-    const flightKey = `${targetKey}:${specimen.id}`;
+    const flightKey = `${target.questId}:${target.stepId}:${specimen.id}`;
     if (verifyingInFlightRef.current.has(flightKey)) {
       return;
     }
 
     verifyingInFlightRef.current.add(flightKey);
-    if (mountedRef.current && activeVerifyKeyRef.current === targetKey) {
+    if (mountedRef.current && activeVerifySessionRef.current === sessionId) {
       setVerifyError(null);
       setVerifyFeedback(null);
       setVerifyingSpecimenId(specimen.id);
@@ -399,7 +397,7 @@ export function QuestsScreen({
         onQuestUpdated(updatedQuest);
       }
 
-      if (mountedRef.current && activeVerifyKeyRef.current === targetKey) {
+      if (mountedRef.current && activeVerifySessionRef.current === sessionId) {
         setVerifyFeedback({
           specimenId: specimen.id,
           matches: result.matches,
@@ -407,12 +405,12 @@ export function QuestsScreen({
         });
       }
     } catch (err) {
-      if (mountedRef.current && activeVerifyKeyRef.current === targetKey) {
+      if (mountedRef.current && activeVerifySessionRef.current === sessionId) {
         setVerifyError(formatMobileError(err, 'Could not verify that photo right now.'));
       }
     } finally {
       verifyingInFlightRef.current.delete(flightKey);
-      if (mountedRef.current && activeVerifyKeyRef.current === targetKey) {
+      if (mountedRef.current && activeVerifySessionRef.current === sessionId) {
         setVerifyingSpecimenId((current) => (current === specimen.id ? null : current));
       }
     }

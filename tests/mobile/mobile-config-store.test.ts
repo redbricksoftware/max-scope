@@ -16,6 +16,7 @@ class InMemoryFileSystem implements FileSystemAdapter {
   readonly files = new Map<string, string | Uint8Array>();
   readonly dirs = new Set<string>();
   onBeforeReadText?: (uri: string) => Promise<void>;
+  failNextMove = false;
 
   async readText(uri: string): Promise<string | null> {
     if (this.onBeforeReadText) {
@@ -49,6 +50,10 @@ class InMemoryFileSystem implements FileSystemAdapter {
   }
 
   async moveFile(fromUri: string, toUri: string): Promise<void> {
+    if (this.failNextMove) {
+      this.failNextMove = false;
+      throw new Error('Simulated config write failure');
+    }
     const fromKey = normalizeKey(fromUri);
     const content = this.files.get(fromKey);
     if (content === undefined) {
@@ -299,5 +304,21 @@ describe('MobileConfigStore', () => {
     expect(await store.getDecryptedApiKey('gemini')).toBeNull();
     expect(await store.getDecryptedApiKey('openai')).toBeNull();
     expect(await store.verifyPin('4321')).toBe(false);
+  });
+
+  it('restores the SecureStore API key when clearApiKey fails to persist config.json', async () => {
+    const fs = new InMemoryFileSystem();
+    const secureStore = new InMemorySecureStore();
+    const store = new MobileConfigStore(fs, secureStore, createNodeCryptoAdapter(), ROOT);
+
+    await store.saveApiKey('openai', 'sk-oai-keep-me-1234');
+    fs.failNextMove = true;
+
+    await expect(store.clearApiKey('openai')).rejects.toThrow('Simulated config write failure');
+
+    expect(await store.getDecryptedApiKey('openai')).toBe('sk-oai-keep-me-1234');
+    const view = await store.getSettingsView();
+    expect(view.apiKeys.openai.configured).toBe(true);
+    expect(view.apiKeys.openai.last4).toBe('1234');
   });
 });

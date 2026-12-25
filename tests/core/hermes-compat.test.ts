@@ -61,7 +61,12 @@ describe('@max-scope/core Hermes compatibility', () => {
     const violations: string[] = [];
     for (const file of files) {
       const content = readFileSync(file, 'utf8');
-      if (/from\s+['"]node:/.test(content) || /require\s*\(\s*['"]node:/.test(content) || /import\s*\(\s*['"]node:/.test(content)) {
+      if (
+        /from\s+['"]node:/.test(content) ||
+        /\bimport\s+['"]node:/.test(content) ||
+        /require\s*\(\s*['"]node:/.test(content) ||
+        /import\s*\(\s*['"]node:/.test(content)
+      ) {
         violations.push(`${file}: contains node:* import`);
       }
       if (/\bprocess\.env\b/.test(content)) {
@@ -159,6 +164,54 @@ describe('@max-scope/core Hermes compatibility', () => {
     });
 
     externalController.abort();
+    await assertion;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('times out postJson when response.json() stalls after headers arrive', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(AbortSignal, 'timeout', {
+      value: undefined,
+      configurable: true,
+      writable: true
+    });
+    Object.defineProperty(AbortSignal, 'any', {
+      value: undefined,
+      configurable: true,
+      writable: true
+    });
+
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      const signal = init?.signal;
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise<unknown>((_resolve, reject) => {
+            signal?.addEventListener(
+              'abort',
+              () => {
+                reject(Object.assign(new Error('Body aborted'), { name: 'AbortError' }));
+              },
+              { once: true }
+            );
+          }),
+        text: () => Promise.resolve('')
+      } as unknown as Response);
+    }) as unknown as typeof fetch;
+
+    const promise = postJson(
+      fetchMock,
+      'https://example.test/api',
+      { body: '{}' },
+      { apiKey: 'sk-test-1234', providerLabel: 'Test Provider', model: 'test-model' }
+    );
+    const assertion = expect(promise).rejects.toMatchObject({
+      name: 'AIProviderError',
+      code: 'NETWORK_ERROR'
+    });
+
+    await vi.advanceTimersByTimeAsync(45_000);
     await assertion;
     expect(vi.getTimerCount()).toBe(0);
   });

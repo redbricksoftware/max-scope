@@ -204,29 +204,45 @@ async function requestJson(
     }
   }
 
-  let response: Response;
   try {
-    response = await fetchImpl(url, { ...init, signal: controller.signal });
-  } catch (error) {
-    throw mapRequestError(error, ctx);
+    let response: Response;
+    try {
+      response = await fetchImpl(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      throw mapRequestError(error, ctx);
+    }
+
+    if (!response.ok) {
+      let bodyText = '';
+      try {
+        bodyText = await response.text();
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw mapRequestError(error, ctx);
+        }
+        bodyText = '';
+      }
+      throw mapHttpError(response.status, bodyText, ctx);
+    }
+
+    try {
+      return await response.json();
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        throw mapRequestError(error, ctx);
+      }
+      const detail = error instanceof Error ? scrubSecret(error.message, ctx.apiKey) : 'Invalid JSON';
+      throw new AIProviderError(
+        `${ctx.providerLabel} returned an unreadable response (${detail}).`,
+        { code: 'PROVIDER_ERROR', status: response.status }
+      );
+    }
   } finally {
     clearTimeout(timeoutId);
     externalSignal?.removeEventListener('abort', abortFromExternal);
-  }
-
-  if (!response.ok) {
-    const bodyText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, bodyText, ctx);
-  }
-
-  try {
-    return await response.json();
-  } catch (error) {
-    const detail = error instanceof Error ? scrubSecret(error.message, ctx.apiKey) : 'Invalid JSON';
-    throw new AIProviderError(
-      `${ctx.providerLabel} returned an unreadable response (${detail}).`,
-      { code: 'PROVIDER_ERROR', status: response.status }
-    );
   }
 }
 

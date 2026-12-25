@@ -13,7 +13,7 @@ Bring the full **Max-Scope** kids (ages 6–16) and teachers science microscope 
 - Full feature parity with desktop Max-Scope v0.2.0:
   - **Live Scope:** camera switcher, pinch-to-zoom & drag-to-pan, tap-to-set crosshair center, photo & video capture, offline-first operation.
   - **Field Notebook:** local specimen gallery, search & filters, detail modal, spoiler-safe Guess-First mode, follow-up AI Q&A, share/export sheet, delete.
-  - **Discovery Quests:** 5 built-in starter quests + custom quests + AI photo verification + progress badges.
+  - **Discovery Quests:** 4 built-in starter quests + custom quests + AI photo verification + progress badges.
   - **Settings (3 tabs):** 3-step AI Provider setup (`1. Pick a provider` → `2. API key` → `3. Choose model`) with curated top-6 models per provider and `★ Recommended for Microscope` tags (`claude-opus-5-6`, `claude-sonnet-5-6`, `gemini-3.8-flash`, `gemini-pro-latest`), Local Storage info & export, and 4-digit Parent/Teacher PIN lock.
 - Capture sources unified behind one camera switcher:
   - Built-in device camera (macro / clip-on lens) + photo library import on every iPhone, iPad, and Android device.

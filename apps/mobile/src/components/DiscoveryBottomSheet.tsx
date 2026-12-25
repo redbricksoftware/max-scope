@@ -490,7 +490,7 @@ export function DiscoveryBottomSheet({
               </View>
             )}
 
-            {activeQuestStep && specimen.type === 'photo' && hasApiKey ? (
+            {activeQuestStep && specimen.type === 'photo' && hasApiKey && !spoilerLocked ? (
               <View style={styles.questCard}>
                 <View style={styles.inlineRow}>
                   <Compass size={18} color={theme.colors.indigo} />

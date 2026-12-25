@@ -53,6 +53,9 @@ export function bytesToBase64(bytes: Uint8Array): string {
 
 export function base64ToBytes(base64: string): Uint8Array {
   const clean = base64.replace(/\s+/g, '').replace(/=+$/, '');
+  if (clean.length % 4 === 1) {
+    throw new Error('Invalid base64 input.');
+  }
   const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
   let offset = 0;
 
@@ -62,7 +65,12 @@ export function base64ToBytes(base64: string): Uint8Array {
     const c2 = i + 2 < clean.length ? BASE64_CHARS.indexOf(clean[i + 2]) : -1;
     const c3 = i + 3 < clean.length ? BASE64_CHARS.indexOf(clean[i + 3]) : -1;
 
-    if (c0 < 0 || c1 < 0) {
+    if (
+      c0 < 0 ||
+      c1 < 0 ||
+      (i + 2 < clean.length && c2 < 0) ||
+      (i + 3 < clean.length && c3 < 0)
+    ) {
       throw new Error('Invalid base64 input.');
     }
 
@@ -142,7 +150,10 @@ export function createExpoFileSystemAdapter(): FileSystemAdapter {
   let modulePromise: Promise<typeof import('expo-file-system')> | null = null;
   const load = () => {
     if (!modulePromise) {
-      modulePromise = import('expo-file-system');
+      modulePromise = import('expo-file-system').catch((err) => {
+        modulePromise = null;
+        throw err;
+      });
     }
     return modulePromise;
   };
@@ -223,7 +234,10 @@ export function createExpoSecureStoreAdapter(): SecureStoreAdapter {
   let modulePromise: Promise<typeof import('expo-secure-store')> | null = null;
   const load = () => {
     if (!modulePromise) {
-      modulePromise = import('expo-secure-store');
+      modulePromise = import('expo-secure-store').catch((err) => {
+        modulePromise = null;
+        throw err;
+      });
     }
     return modulePromise;
   };
@@ -251,7 +265,10 @@ export function createExpoCryptoAdapter(): CryptoAdapter {
   let modulePromise: Promise<typeof import('expo-crypto')> | null = null;
   const load = () => {
     if (!modulePromise) {
-      modulePromise = import('expo-crypto');
+      modulePromise = import('expo-crypto').catch((err) => {
+        modulePromise = null;
+        throw err;
+      });
     }
     return modulePromise;
   };

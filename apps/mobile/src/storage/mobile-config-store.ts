@@ -215,6 +215,7 @@ export class MobileConfigStore {
 
     return this.runExclusive(async () => {
       const config = await this.readConfig();
+      const previousKey = await this.secureStore.getItem(storeKey);
       await this.secureStore.deleteItem(storeKey);
       delete config.apiKeys[kind];
 
@@ -223,7 +224,14 @@ export class MobileConfigStore {
         ? resolveActiveProvider(config.activeProvider, config.apiKeys)
         : VALID_PROVIDERS[0];
 
-      await this.writeConfig(config);
+      try {
+        await this.writeConfig(config);
+      } catch (error) {
+        if (previousKey !== null) {
+          await this.secureStore.setItem(storeKey, previousKey).catch(() => undefined);
+        }
+        throw error;
+      }
       return this.toSettingsView(config);
     });
   }

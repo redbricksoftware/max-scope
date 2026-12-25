@@ -197,9 +197,13 @@ function AppShell() {
   }, [configStore]);
 
   const reloadQuests = useCallback(async () => {
-    const updatedQuests = await storage.listQuests();
-    if (mountedRef.current) {
-      setQuests(updatedQuests);
+    try {
+      const updatedQuests = await storage.listQuests();
+      if (mountedRef.current) {
+        setQuests(updatedQuests);
+      }
+    } catch {
+      // Retain last known quests list if reloading fails transiently.
     }
   }, [storage]);
 

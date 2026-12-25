@@ -18,7 +18,7 @@ Max-Scope Mobile (`apps/mobile`) is the React Native + Expo SDK 52 app for iOS (
 
 Because those bindings require compiled native Swift/Kotlin code, manifest USB host features, and custom runtime permissions, you must build an **Expo Dev Client / Prebuild** binary (`npx expo run:ios` or `npx expo run:android`). In Expo Go, web, or environments without native linking, `UsbMicroscopeNative` safely falls back to no-ops and the app continues to work with built-in cameras and Photo Library Import.
 
-> **Prebuild Wiring Note:** The Swift and Kotlin native module sources and `expo-module.config.json` are in place, and **`UsbMicroscope.podspec` (iOS) and Android `build.gradle` will be wired before full native Prebuild** (`npx expo prebuild`, `npx expo run:ios`, `npx expo run:android`).
+> **Prebuild Wiring Note:** The Swift and Kotlin native module sources, `expo-module.config.json`, `ios/UsbMicroscope.podspec`, and `android/build.gradle` are wired for Expo Prebuild autolinking (`npx expo prebuild`, `npx expo run:ios`, `npx expo run:android`). Live native USB UVC video frame streaming (`AVCaptureVideoPreviewLayer` / Android UVC stream view) remains the hardware-streaming follow-up; while a `usb-uvc` device is selected, `LiveScopeScreen` displays an honest fallback notice pill over the built-in camera preview.
 
 ---
 
@@ -43,7 +43,7 @@ From the repository root:
 pnpm install
 ```
 
-### Run Mobile Dev Builds (After Native Podspec/Gradle Wiring)
+### Run Mobile Dev Builds
 
 From `apps/mobile`:
 

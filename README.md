@@ -13,6 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/redbricksoftware/max-scope?color=22c55e" alt="License" /></a>
   <a href="https://github.com/redbricksoftware/max-scope/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/redbricksoftware/max-scope/ci.yml?branch=main&label=build" alt="Build Status" /></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-64748b" alt="Platforms: macOS and Windows" />
+  <a href="https://github.com/sponsors/redbricksoftware"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor RedBrick Software" /></a>
 </p>
 
 <p align="center">

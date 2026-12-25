@@ -207,6 +207,7 @@ export function LiveScopeView({
   const [captureFeedback, setCaptureFeedback] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [capturingPhoto, setCapturingPhoto] = useState(false);
+  const [preparingAI, setPreparingAI] = useState(false);
   const [askingAI, setAskingAI] = useState(false);
 
   const [activeSpecimenId, setActiveSpecimenId] = useState<string | null>(null);
@@ -250,6 +251,7 @@ export function LiveScopeView({
   } | null>(null);
   const unmountedRef = useRef(false);
   const feedbackTimerRef = useRef<number | null>(null);
+  const askAIRunningRef = useRef(false);
 
   const hasApiKey = Boolean(settings.apiKeys[settings.activeProvider]?.configured);
 
@@ -641,8 +643,10 @@ export function LiveScopeView({
 
   const handleAskAI = async () => {
     const video = videoRef.current;
-    if (!video || status !== 'ready' || askingAI) return;
+    if (!video || status !== 'ready' || askAIRunningRef.current) return;
 
+    askAIRunningRef.current = true;
+    setPreparingAI(true);
     setCaptureError(null);
     setAiError(null);
     setLowerTab('ai');
@@ -716,6 +720,8 @@ export function LiveScopeView({
         setCaptureError(msg);
       }
     } finally {
+      askAIRunningRef.current = false;
+      setPreparingAI(false);
       setAskingAI(false);
     }
   };
@@ -1200,16 +1206,16 @@ export function LiveScopeView({
 
             <button
               type="button"
-              disabled={!canCapture || askingAI || isRecording}
+              disabled={!canCapture || preparingAI || askingAI || isRecording}
               onClick={() => void handleAskAI()}
               className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-lab-teal to-lab-indigo px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {askingAI ? (
+              {preparingAI || askingAI ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
               )}
-              {askingAI ? 'Analyzing Specimen...' : 'Ask AI'}
+              {askingAI ? 'Analyzing Specimen...' : preparingAI ? 'Capturing...' : 'Ask AI'}
             </button>
 
             {captureFeedback && (

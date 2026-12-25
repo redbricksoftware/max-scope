@@ -115,7 +115,7 @@ export class GeminiAIProvider implements AIProvider {
           ]
         }
       ],
-      1024
+      4096
     );
 
     return parseIdentifyResponse(text, Boolean(req.userGuess?.trim()));
@@ -142,7 +142,7 @@ export class GeminiAIProvider implements AIProvider {
     const reply = await this.generateContent(
       buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary),
       contents,
-      768
+      2048
     );
 
     return { reply };
@@ -167,7 +167,7 @@ export class GeminiAIProvider implements AIProvider {
           ]
         }
       ],
-      512
+      1024
     );
 
     return parseQuestVerifyResponse(text);
@@ -178,7 +178,7 @@ export class GeminiAIProvider implements AIProvider {
       await this.generateContent(
         'Respond briefly.',
         [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
-        16
+        128
       );
     }, this.context);
   }

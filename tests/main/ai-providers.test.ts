@@ -151,6 +151,21 @@ describe('AnthropicAIProvider', () => {
       mimeType: 'image/jpeg'
     });
     expect(chat.reply).toBe('Because cubes pack tightly!');
+    const chatPayload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(chatPayload.messages).toHaveLength(1);
+    expect(chatPayload.messages[0].role).toBe('user');
+    expect(chatPayload.messages[0].content).toEqual([
+      { type: 'text', text: 'Hi' },
+      {
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: 'image/jpeg',
+          data: SAMPLE_IMAGE
+        }
+      },
+      { type: 'text', text: 'Why is it a cube?' }
+    ]);
 
     const verify = await provider.verifyQuestStep({
       imageBase64: SAMPLE_IMAGE,
@@ -163,6 +178,34 @@ describe('AnthropicAIProvider', () => {
 
     const conn = await provider.testConnection();
     expect(conn).toEqual({ ok: true });
+  });
+
+  it('normalizes followUpChat history to drop leading assistant messages and merge adjacent same-role turns', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ content: [{ type: 'text', text: 'Merged!' }] }));
+
+    const provider = new AnthropicAIProvider(apiKey, model, fetchMock);
+    await provider.followUpChat({
+      specimenTitle: 'Salt Crystal',
+      analysisSummary: 'Tiny cubes.',
+      history: [
+        { id: '0', role: 'assistant', content: 'Welcome explorer!', createdAt: '2026-01-01T00:00:00Z' },
+        { id: '1', role: 'user', content: 'First question', createdAt: '2026-01-01T00:01:00Z' },
+        { id: '2', role: 'user', content: 'Second thought', createdAt: '2026-01-01T00:02:00Z' },
+        { id: '3', role: 'assistant', content: 'Part A', createdAt: '2026-01-01T00:03:00Z' },
+        { id: '4', role: 'assistant', content: 'Part B', createdAt: '2026-01-01T00:04:00Z' }
+      ],
+      question: 'Follow up?',
+      ageLevel: '10-13'
+    });
+
+    const payload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(payload.messages).toEqual([
+      { role: 'user', content: 'First question\n\nSecond thought' },
+      { role: 'assistant', content: 'Part A\n\nPart B' },
+      { role: 'user', content: 'Follow up?' }
+    ]);
   });
 });
 
@@ -197,6 +240,8 @@ describe('GeminiAIProvider', () => {
     });
 
     const payload = JSON.parse(init.body as string);
+    expect(payload.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(4096);
+    expect(payload.generationConfig.thinkingConfig).toBeUndefined();
     expect(payload.contents[0].parts[0]).toEqual({
       inlineData: {
         mimeType: 'image/jpeg',
@@ -227,6 +272,7 @@ describe('GeminiAIProvider', () => {
     expect(chat.reply).toBe('Crystals form flat faces.');
     const chatPayload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
     expect(chatPayload.contents[0].role).toBe('model');
+    expect(chatPayload.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(2048);
 
     const verify = await provider.verifyQuestStep({
       imageBase64: SAMPLE_IMAGE,
@@ -236,8 +282,12 @@ describe('GeminiAIProvider', () => {
       ageLevel: '14+'
     });
     expect(verify.matches).toBe(true);
+    const verifyPayload = JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string);
+    expect(verifyPayload.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(1024);
 
     expect(await provider.testConnection()).toEqual({ ok: true });
+    const connPayload = JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string);
+    expect(connPayload.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(128);
   });
 });
 

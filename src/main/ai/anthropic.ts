@@ -35,6 +35,39 @@ interface AnthropicResponse {
   content?: Array<{ type?: string; text?: string }>;
 }
 
+type AnthropicMessage = {
+  role: 'user' | 'assistant';
+  content: string | AnthropicContentBlock[];
+};
+
+function toContentBlocks(content: string | AnthropicContentBlock[]): AnthropicContentBlock[] {
+  return typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+}
+
+function normalizeMessages(messages: AnthropicMessage[]): AnthropicMessage[] {
+  const normalized: AnthropicMessage[] = [];
+
+  for (const msg of messages) {
+    // Anthropic Messages API requires the conversation to start with a 'user' message.
+    if (normalized.length === 0 && msg.role !== 'user') {
+      continue;
+    }
+
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === msg.role) {
+      if (typeof prev.content === 'string' && typeof msg.content === 'string') {
+        prev.content = `${prev.content}\n\n${msg.content}`;
+      } else {
+        prev.content = [...toContentBlocks(prev.content), ...toContentBlocks(msg.content)];
+      }
+    } else {
+      normalized.push({ role: msg.role, content: msg.content });
+    }
+  }
+
+  return normalized;
+}
+
 function extractText(data: unknown): string {
   const content = (data as AnthropicResponse | null)?.content;
   if (!Array.isArray(content)) return '';
@@ -145,7 +178,7 @@ export class AnthropicAIProvider implements AIProvider {
 
     const reply = await this.sendMessage(
       buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary),
-      messages,
+      normalizeMessages(messages),
       768
     );
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Compass, Microscope, Sparkles } from 'lucide-react';
+import { BookOpen, Compass, Microscope } from 'lucide-react';
 import type {
   ActiveQuestStepRef,
   AgeLevel,
@@ -8,6 +8,7 @@ import type {
   Specimen,
   WorkspaceInfo
 } from '@shared/types';
+import { LiveScopeView } from './components/LiveScopeView';
 import { SettingsModal, type SettingsSection } from './components/SettingsModal';
 import { TopNav, type AppTab } from './components/TopNav';
 
@@ -99,6 +100,35 @@ export function App() {
     await reloadWorkspaceData();
   };
 
+  const handleSpecimenCreated = useCallback((specimen: Specimen) => {
+    setSpecimens((prev) => [specimen, ...prev.filter((item) => item.id !== specimen.id)]);
+  }, []);
+
+  const handleSpecimenUpdated = useCallback((updated: Specimen) => {
+    setSpecimens((prev) => {
+      const exists = prev.some((item) => item.id === updated.id);
+      if (!exists) {
+        return [updated, ...prev];
+      }
+      return prev.map((item) => (item.id === updated.id ? updated : item));
+    });
+  }, []);
+
+  const handleQuestVerified = useCallback(
+    (updatedQuest: QuestWithProgress, _specimen: Specimen) => {
+      setQuests((prev) =>
+        prev.map((quest) => (quest.id === updatedQuest.id ? updatedQuest : quest))
+      );
+      void reloadWorkspaceData();
+    },
+    [reloadWorkspaceData]
+  );
+
+  const handleOpenSpecimenInNotebook = useCallback((specimenId: string) => {
+    setSelectedSpecimenId(specimenId);
+    setActiveTab('notebook');
+  }, []);
+
   const handleChooseFolderFromNav = async () => {
     if (!settings) {
       return;
@@ -172,25 +202,23 @@ export function App() {
         </div>
       )}
 
-      <main className="min-h-0 flex-1 overflow-auto p-4">
+      <main
+        className={`min-h-0 flex-1 ${
+          activeTab === 'live' ? 'overflow-hidden p-3' : 'overflow-auto p-4'
+        }`}
+      >
         {activeTab === 'live' && (
-          <section className="mx-auto flex h-full max-w-6xl flex-col gap-4">
-            <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-slate-800 bg-lab-charcoal p-8 text-center text-slate-100 shadow-lg">
-              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-lab-teal/20 text-teal-300">
-                <Microscope className="h-7 w-7" aria-hidden="true" />
-              </div>
-              <h1 className="text-xl font-bold">Live Scope Ready</h1>
-              <p className="mt-2 max-w-md text-sm text-slate-300">
-                USB microscope viewport and capture controls mount here.
-                {activeQuestStep ? ` Active quest step: ${activeQuestStep.stepPrompt}` : ''}
-              </p>
-              <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-3 py-1 text-xs font-medium text-slate-300">
-                <Sparkles className="h-3.5 w-3.5 text-lab-amber" aria-hidden="true" />
-                Depth: {settings.ageLevel} · {specimens.length} saved specimen
-                {specimens.length === 1 ? '' : 's'}
-              </div>
-            </div>
-          </section>
+          <LiveScopeView
+            settings={settings}
+            specimens={specimens}
+            activeQuestStep={activeQuestStep}
+            onClearActiveQuestStep={() => setActiveQuestStep(null)}
+            onOpenSettings={() => openSettings('ai')}
+            onSpecimenCreated={handleSpecimenCreated}
+            onSpecimenUpdated={handleSpecimenUpdated}
+            onQuestVerified={handleQuestVerified}
+            onOpenSpecimenInNotebook={handleOpenSpecimenInNotebook}
+          />
         )}
 
         {activeTab === 'notebook' && (

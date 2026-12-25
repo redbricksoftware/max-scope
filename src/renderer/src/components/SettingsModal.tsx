@@ -74,14 +74,17 @@ function isPinError(err: unknown): boolean {
   );
 }
 
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z]+Error:\s*)?/;
+
 function getErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) {
-    return err.message;
-  }
-  if (typeof err === 'string' && err.trim().length > 0) {
-    return err;
-  }
-  return fallback;
+  const raw =
+    err instanceof Error && err.message
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : '';
+  const cleaned = raw.replace(IPC_ERROR_PREFIX, '').trim();
+  return cleaned || fallback;
 }
 
 function sanitizePinInput(raw: string): string {

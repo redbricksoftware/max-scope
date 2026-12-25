@@ -353,6 +353,8 @@ describe('OpenAIAIProvider', () => {
 
     const payload = JSON.parse(init.body as string);
     expect(payload.model).toBe(model);
+    expect(payload.max_completion_tokens).toBe(4096);
+    expect(payload.max_tokens).toBeUndefined();
     expect(payload.messages[1].content[0]).toEqual({
       type: 'image_url',
       image_url: {
@@ -391,6 +393,16 @@ describe('OpenAIAIProvider', () => {
     expect(verify.matches).toBe(true);
 
     expect(await provider.testConnection()).toEqual({ ok: true });
+
+    const chatPayload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    const verifyPayload = JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string);
+    const connPayload = JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string);
+    expect(chatPayload.max_completion_tokens).toBe(2048);
+    expect(chatPayload.max_tokens).toBeUndefined();
+    expect(verifyPayload.max_completion_tokens).toBe(1024);
+    expect(verifyPayload.max_tokens).toBeUndefined();
+    expect(connPayload.max_completion_tokens).toBe(128);
+    expect(connPayload.max_tokens).toBeUndefined();
   });
 });
 

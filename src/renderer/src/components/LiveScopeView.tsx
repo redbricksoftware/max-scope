@@ -159,6 +159,14 @@ function selectSupportedVideoMimeType(): string {
   return '';
 }
 
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z]+Error:\s*)?/;
+
+function formatErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const cleaned = raw.replace(IPC_ERROR_PREFIX, '').trim();
+  return cleaned || fallback;
+}
+
 function getSpecimenDisplayTitle(specimen: Specimen): string {
   if (specimen.aiAnalysis && !specimen.aiAnalysis.revealed) {
     return 'Mystery Specimen';
@@ -543,7 +551,7 @@ export function LiveScopeView({
       onSpecimenCreated(saved);
       showToast('Photo saved to Field Notebook!');
     } catch (err) {
-      setCaptureError(err instanceof Error ? err.message : 'Failed to capture photo.');
+      setCaptureError(formatErrorMessage(err, 'Failed to capture photo.'));
     } finally {
       setCapturingPhoto(false);
     }
@@ -655,7 +663,7 @@ export function LiveScopeView({
           })
           .catch((err) => {
             if (unmountedRef.current) return;
-            setCaptureError(err instanceof Error ? err.message : 'Failed to save video.');
+            setCaptureError(formatErrorMessage(err, 'Failed to save video.'));
           })
           .finally(() => {
             if (!unmountedRef.current) {
@@ -672,7 +680,7 @@ export function LiveScopeView({
         setRecordingElapsedMs(Date.now() - recordingStartRef.current);
       }, 250);
     } catch (err) {
-      setCaptureError(err instanceof Error ? err.message : 'Could not start video recording.');
+      setCaptureError(formatErrorMessage(err, 'Could not start video recording.'));
       setIsRecording(false);
     }
   };
@@ -749,7 +757,7 @@ export function LiveScopeView({
       });
       onSpecimenUpdated(identified);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not analyze this specimen.';
+      const msg = formatErrorMessage(err, 'Could not analyze this specimen.');
       if (savedSpecimen) {
         setAiError(msg);
       } else {

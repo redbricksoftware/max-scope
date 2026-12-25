@@ -68,7 +68,10 @@ export class OpenAIAIProvider implements AIProvider {
     };
   }
 
-  private async chatCompletion(messages: OpenAIMessage[], maxTokens: number): Promise<string> {
+  private async chatCompletion(
+    messages: OpenAIMessage[],
+    maxCompletionTokens: number
+  ): Promise<string> {
     const data = await postJson(
       this.fetchImpl,
       OPENAI_ENDPOINT,
@@ -80,7 +83,7 @@ export class OpenAIAIProvider implements AIProvider {
         },
         body: JSON.stringify({
           model: this.model,
-          max_tokens: maxTokens,
+          max_completion_tokens: maxCompletionTokens,
           messages
         })
       },
@@ -104,7 +107,7 @@ export class OpenAIAIProvider implements AIProvider {
           ]
         }
       ],
-      1024
+      4096
     );
 
     return parseIdentifyResponse(text, Boolean(req.userGuess?.trim()));
@@ -137,7 +140,7 @@ export class OpenAIAIProvider implements AIProvider {
       messages.push({ role: 'user', content: req.question });
     }
 
-    const reply = await this.chatCompletion(messages, 768);
+    const reply = await this.chatCompletion(messages, 2048);
     return { reply };
   }
 
@@ -156,7 +159,7 @@ export class OpenAIAIProvider implements AIProvider {
           ]
         }
       ],
-      512
+      1024
     );
 
     return parseQuestVerifyResponse(text);
@@ -169,7 +172,7 @@ export class OpenAIAIProvider implements AIProvider {
           { role: 'system', content: 'Respond briefly.' },
           { role: 'user', content: 'Reply with OK.' }
         ],
-        16
+        128
       );
     }, this.context);
   }

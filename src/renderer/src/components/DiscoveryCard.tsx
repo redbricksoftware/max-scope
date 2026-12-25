@@ -23,6 +23,14 @@ import type {
   Specimen
 } from '@shared/types';
 
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z]+Error:\s*)?/;
+
+function formatErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const cleaned = raw.replace(IPC_ERROR_PREFIX, '').trim();
+  return cleaned || fallback;
+}
+
 export interface DiscoveryCardProps {
   specimen: Specimen;
   activeQuestStep: ActiveQuestStepRef | null;
@@ -122,9 +130,7 @@ export function DiscoveryCard({
       onSpecimenUpdated(updated);
       setGuessInput('');
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Could not identify this specimen right now.'
-      );
+      setActionError(formatErrorMessage(err, 'Could not identify this specimen right now.'));
     } finally {
       setSubmittingAction(false);
     }
@@ -152,7 +158,7 @@ export function DiscoveryCard({
       });
       onSpecimenUpdated(updated);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not reveal the answer.');
+      setActionError(formatErrorMessage(err, 'Could not reveal the answer.'));
     } finally {
       setRevealing(false);
     }
@@ -175,9 +181,7 @@ export function DiscoveryCard({
       });
       onSpecimenUpdated(updated);
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Could not re-explain this specimen right now.'
-      );
+      setActionError(formatErrorMessage(err, 'Could not re-explain this specimen right now.'));
     } finally {
       setReExplaining(false);
     }
@@ -201,9 +205,7 @@ export function DiscoveryCard({
         onQuestVerified?.(result.quest, specimen);
       }
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Could not check this quest step right now.'
-      );
+      setActionError(formatErrorMessage(err, 'Could not check this quest step right now.'));
     } finally {
       setCheckingQuest(false);
     }
@@ -224,9 +226,7 @@ export function DiscoveryCard({
       onSpecimenUpdated(updated);
       setChatInput('');
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Could not send your follow-up question.'
-      );
+      setActionError(formatErrorMessage(err, 'Could not send your follow-up question.'));
     } finally {
       setSendingChat(false);
     }

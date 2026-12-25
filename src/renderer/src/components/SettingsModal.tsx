@@ -225,7 +225,7 @@ export function SettingsModal({
     };
   }, [lockIfOpen]);
 
-  // Keep model inputs in sync when settings update externally.
+  // Keep model inputs and selected provider in sync when settings update externally.
   useEffect(() => {
     setModelDrafts({
       anthropic: settings.models.anthropic,
@@ -233,6 +233,13 @@ export function SettingsModal({
       openai: settings.models.openai
     });
   }, [settings.models.anthropic, settings.models.gemini, settings.models.openai]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    setSelectedProvider(settings.activeProvider);
+  }, [isOpen, settings.activeProvider]);
 
   // Escape closes the modal and clears PIN state via the effect above.
   useEffect(() => {
@@ -402,15 +409,11 @@ export function SettingsModal({
   };
 
   const handleSelectProvider = async (provider: BYOKProviderKind) => {
+    const previousProvider = settings.activeProvider;
     setSelectedProvider(provider);
     setAiStatus(null);
 
     if (provider === settings.activeProvider) {
-      return;
-    }
-
-    const hasAnyConfiguredKey = PROVIDERS.some((p) => settings.apiKeys[p.id].configured);
-    if (!settings.apiKeys[provider].configured && hasAnyConfiguredKey) {
       return;
     }
 
@@ -422,6 +425,7 @@ export function SettingsModal({
       );
       onSettingsUpdated(updated);
     } catch (err) {
+      setSelectedProvider(previousProvider);
       if (!handlePossiblePinFailure(err)) {
         setAiStatus({
           kind: 'error',
@@ -886,92 +890,159 @@ export function SettingsModal({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {PROVIDERS.map((provider) => {
-                    const selected = selectedProvider === provider.id;
-                    const configured = settings.apiKeys[provider.id].configured;
-                    const isActive = settings.activeProvider === provider.id;
+                {/* Active summary banner */}
+                {(() => {
+                  const summaryModel = activeModelDraft || settings.models[selectedProvider];
+                  if (activeKeyStatus.configured) {
                     return (
-                      <button
-                        key={provider.id}
-                        type="button"
-                        onClick={() => handleSelectProvider(provider.id)}
-                        disabled={busyAction === 'provider'}
-                        aria-pressed={selected}
-                        className={`flex flex-col items-start rounded-xl border p-3 text-left transition-colors ${
-                          selected
-                            ? 'border-lab-teal bg-teal-50/70 ring-1 ring-lab-teal'
-                            : 'border-lab-border bg-white hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex w-full items-center justify-between gap-1">
-                          <span className="text-xs font-bold text-slate-900">{provider.name}</span>
-                          {configured && (
-                            <span
-                              className="h-2 w-2 rounded-full bg-emerald-500"
-                              title="API key saved"
-                            />
-                          )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-900">
+                        <div className="flex items-center gap-2 font-semibold">
+                          <CheckCircle2
+                            className="h-4 w-4 shrink-0 text-emerald-600"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            Using {activeProviderMeta.name} ·{' '}
+                            <span className="font-mono">{summaryModel}</span>
+                          </span>
                         </div>
-                        <span className="mt-0.5 text-[11px] text-slate-500">
-                          {provider.subtitle}
-                          {isActive ? ' · Active' : ''}
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
+                          Ready
                         </span>
-                      </button>
+                      </div>
                     );
-                  })}
-
-                  <button
-                    type="button"
-                    disabled
-                    aria-disabled="true"
-                    className="flex cursor-not-allowed flex-col items-start rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-left opacity-70"
-                  >
-                    <div className="flex items-center gap-1 text-xs font-bold text-slate-500">
-                      <Sparkles className="h-3 w-3" aria-hidden="true" />
-                      <span>Max-Scope Cloud (Coming Soon)</span>
+                  }
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                      <KeyRound className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                      <span>
+                        Selected: <strong>{activeProviderMeta.name}</strong> — add an API key in
+                        Step 2 to enable AI Discovery.
+                      </span>
                     </div>
-                    <span className="mt-0.5 text-[11px] text-slate-400">Managed AI</span>
-                  </button>
+                  );
+                })()}
+
+                {/* Step 1: Pick a Provider */}
+                <div className="space-y-3 rounded-2xl border border-lab-border bg-white p-4">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900">1. Pick a provider</h4>
+                      <p className="text-[11px] text-slate-500">
+                        Choose which AI service Max-Scope should use for specimen discovery.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {PROVIDERS.map((provider) => {
+                      const selected = selectedProvider === provider.id;
+                      const configured = settings.apiKeys[provider.id].configured;
+                      return (
+                        <button
+                          key={provider.id}
+                          type="button"
+                          onClick={() => handleSelectProvider(provider.id)}
+                          disabled={busyAction === 'provider'}
+                          aria-pressed={selected}
+                          className={`flex flex-col items-start rounded-xl border p-3 text-left transition-colors ${
+                            selected
+                              ? 'border-lab-teal bg-teal-50/70 ring-1 ring-lab-teal'
+                              : 'border-lab-border bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-1">
+                            <span className="text-xs font-bold text-slate-900">
+                              {provider.name}
+                            </span>
+                            {selected && (
+                              <span className="rounded-full bg-lab-teal px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                Selected
+                              </span>
+                            )}
+                          </div>
+                          <span className="mt-0.5 text-[11px] text-slate-500">
+                            {provider.subtitle}
+                          </span>
+                          <span
+                            className={`mt-2 inline-flex items-center gap-1 text-[10px] font-semibold ${
+                              configured ? 'text-emerald-700' : 'text-slate-400'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                configured ? 'bg-emerald-500' : 'bg-slate-300'
+                              }`}
+                            />
+                            {configured ? 'Key saved' : 'No key'}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      className="flex cursor-not-allowed flex-col items-start rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-left opacity-70"
+                    >
+                      <div className="flex items-center gap-1 text-xs font-bold text-slate-500">
+                        <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>Max-Scope Cloud (Coming Soon)</span>
+                      </div>
+                      <span className="mt-0.5 text-[11px] text-slate-400">Managed AI</span>
+                    </button>
+                  </div>
                 </div>
 
-                {/* Selected Provider Credentials Card */}
-                <div className="space-y-4 rounded-2xl border border-lab-border bg-slate-50/70 p-4">
+                {/* Step 2: API Key */}
+                <div className="space-y-3 rounded-2xl border border-lab-border bg-slate-50/70 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-bold text-slate-900">
-                      {activeProviderMeta.name} ({activeProviderMeta.subtitle})
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {activeKeyStatus.configured ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                          activeKeyStatus.configured
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {activeKeyStatus.configured ? (
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          {activeKeyStatus.last4
-                            ? `Saved securely (••••${activeKeyStatus.last4})`
-                            : 'Saved securely'}
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                          Not configured
-                        </span>
-                      )}
-                      {selectedProvider !== settings.activeProvider && activeKeyStatus.configured && (
-                        <button
-                          type="button"
-                          onClick={() => handleSelectProvider(selectedProvider)}
-                          disabled={busyAction === 'provider'}
-                          className="rounded-full border border-lab-teal bg-white px-2.5 py-0.5 text-xs font-semibold text-lab-teal hover:bg-teal-50 disabled:opacity-60"
-                        >
-                          Set as Active
-                        </button>
-                      )}
+                        ) : (
+                          '2'
+                        )}
+                      </span>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900">
+                          2. {activeProviderMeta.name} API key
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          Encrypted locally with your OS keychain. Never shared with kids&apos; view.
+                        </p>
+                      </div>
                     </div>
+                    {activeKeyStatus.configured ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {activeKeyStatus.last4
+                          ? `Saved securely (••••${activeKeyStatus.last4})`
+                          : 'Saved securely'}
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                        Key needed
+                      </span>
+                    )}
                   </div>
 
                   {/* Masked Key Input */}
                   <div>
                     <label
                       htmlFor={`api-key-${selectedProvider}`}
-                      className="mb-1 block text-xs font-semibold text-slate-700"
+                      className="sr-only"
                     >
                       {activeProviderMeta.name} API Key
                     </label>
@@ -1022,20 +1093,43 @@ export function SettingsModal({
                       </button>
                     </div>
                   </div>
+                </div>
+
+                {/* Step 3: Choose Model */}
+                <div className="space-y-3 rounded-2xl border border-lab-border bg-slate-50/70 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                          modelSources[selectedProvider] === 'live'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {modelSources[selectedProvider] === 'live' ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          '3'
+                        )}
+                      </span>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900">3. Choose model</h4>
+                        <p className="text-[11px] text-slate-500">
+                          Pick which {activeProviderMeta.name} vision model analyzes microscope
+                          photos.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      Default: {DEFAULT_MODELS[selectedProvider]}
+                    </span>
+                  </div>
 
                   {/* Model Selector */}
                   <div>
-                    <div className="mb-1 flex items-center justify-between">
-                      <label
-                        htmlFor={`model-${selectedProvider}`}
-                        className="text-xs font-semibold text-slate-700"
-                      >
-                        Model
-                      </label>
-                      <span className="text-[11px] text-slate-400">
-                        Default: {DEFAULT_MODELS[selectedProvider]}
-                      </span>
-                    </div>
+                    <label htmlFor={`model-${selectedProvider}`} className="sr-only">
+                      {activeProviderMeta.name} Model
+                    </label>
                     <div className="flex gap-2">
                       {(() => {
                         const baseOptions = modelOptions[selectedProvider] ?? [

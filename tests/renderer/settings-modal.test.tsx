@@ -619,8 +619,8 @@ describe('SettingsModal', () => {
     expect(screen.getByText('Workspace Storage')).toBeInTheDocument();
   });
 
-  it('browses unconfigured provider without changing active provider, and activates configured provider', async () => {
-    const settings = makeSettings({
+  it('renders 3-step AI flow, active summary banner, and immediately activates any clicked provider', async () => {
+    const initial = makeSettings({
       activeProvider: 'gemini',
       apiKeys: {
         anthropic: { configured: true, last4: '1111' },
@@ -628,37 +628,55 @@ describe('SettingsModal', () => {
         openai: { configured: false }
       }
     });
-    mocks.updateSettings.mockResolvedValue({ ...settings, activeProvider: 'anthropic' });
+    const afterOpenAI = { ...initial, activeProvider: 'openai' as const };
+    mocks.updateSettings.mockResolvedValue(afterOpenAI);
 
-    render(
+    const onSettingsUpdated = vi.fn();
+    const { rerender } = render(
       <SettingsModal
         isOpen={true}
-        settings={settings}
+        settings={initial}
         onClose={vi.fn()}
-        onSettingsUpdated={vi.fn()}
+        onSettingsUpdated={onSettingsUpdated}
       />
     );
 
-    // Clicking unconfigured OpenAI opens its credential editor without switching activeProvider
-    fireEvent.click(screen.getByRole('button', { name: /OpenAI/i }));
-    expect(screen.getByLabelText('OpenAI API Key')).toBeInTheDocument();
-    expect(mocks.updateSettings).not.toHaveBeenCalled();
+    expect(screen.getByText('1. Pick a provider')).toBeInTheDocument();
+    expect(screen.getByText('2. Google API key')).toBeInTheDocument();
+    expect(screen.getByText('3. Choose model')).toBeInTheDocument();
+    expect(screen.getByText(/Using Google/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Google/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Selected')).toBeInTheDocument();
 
-    // Clicking configured Anthropic switches activeProvider to anthropic
-    fireEvent.click(screen.getByRole('button', { name: /Anthropic/i }));
+    // Clicking unconfigured OpenAI immediately selects AND persists it as activeProvider
+    fireEvent.click(screen.getByRole('button', { name: /OpenAI/i }));
     await waitFor(() => {
       expect(mocks.updateSettings).toHaveBeenCalledWith(
-        { activeProvider: 'anthropic' },
+        { activeProvider: 'openai' },
         undefined
       );
+      expect(onSettingsUpdated).toHaveBeenCalledWith(afterOpenAI);
     });
-  });
 
-  it('defaults selected provider card to Anthropic (first provider) when no keys are configured', () => {
-    render(
+    rerender(
       <SettingsModal
         isOpen={true}
-        settings={makeSettings({ activeProvider: 'gemini' })}
+        settings={afterOpenAI}
+        onClose={vi.fn()}
+        onSettingsUpdated={onSettingsUpdated}
+      />
+    );
+
+    expect(screen.getByLabelText('OpenAI API Key')).toBeInTheDocument();
+    expect(screen.getByText('2. OpenAI API key')).toBeInTheDocument();
+    expect(screen.getByText(/add an API key in Step 2/i)).toBeInTheDocument();
+  });
+
+  it('keeps selected provider card aligned with activeProvider (defaults to Anthropic on fresh settings)', () => {
+    const { rerender } = render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
         onClose={vi.fn()}
         onSettingsUpdated={vi.fn()}
       />
@@ -669,6 +687,21 @@ describe('SettingsModal', () => {
       'true'
     );
     expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
+
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings({ activeProvider: 'gemini' })}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Google/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByLabelText('Google API Key')).toBeInTheDocument();
   });
 
   it('auto-fetches live models when a configured provider opens, after Save Key, and on Refresh', async () => {

@@ -36,6 +36,26 @@ interface GeminiResponse {
   }>;
 }
 
+function normalizeContents(contents: GeminiContent[]): GeminiContent[] {
+  const normalized: GeminiContent[] = [];
+
+  for (const entry of contents) {
+    // Gemini generateContent requires conversations to start with a 'user' turn.
+    if (normalized.length === 0 && entry.role !== 'user') {
+      continue;
+    }
+
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === entry.role) {
+      prev.parts = [...prev.parts, ...entry.parts];
+    } else {
+      normalized.push({ role: entry.role, parts: [...entry.parts] });
+    }
+  }
+
+  return normalized;
+}
+
 function extractText(data: unknown): string {
   const parts = (data as GeminiResponse | null)?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
@@ -141,7 +161,7 @@ export class GeminiAIProvider implements AIProvider {
 
     const reply = await this.generateContent(
       buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary),
-      contents,
+      normalizeContents(contents),
       2048
     );
 

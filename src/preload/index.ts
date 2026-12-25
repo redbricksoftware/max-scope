@@ -10,6 +10,7 @@ const api: MaxScopeAPI = {
 
   // Parent / Teacher PIN
   verifyPin: (pin) => ipcRenderer.invoke(IPC_CHANNELS.PIN_VERIFY, pin),
+  lockSettings: () => ipcRenderer.invoke(IPC_CHANNELS.PIN_LOCK),
   enablePin: (input) => ipcRenderer.invoke(IPC_CHANNELS.PIN_ENABLE, input),
   disablePin: (currentPin) => ipcRenderer.invoke(IPC_CHANNELS.PIN_DISABLE, currentPin),
   resetPinAndClearKeys: () => ipcRenderer.invoke(IPC_CHANNELS.PIN_RESET_AND_CLEAR_KEYS),

@@ -26,6 +26,7 @@ export const IPC_CHANNELS = {
 
   // Parent / Teacher PIN
   PIN_VERIFY: 'pin:verify',
+  PIN_LOCK: 'pin:lock',
   PIN_ENABLE: 'pin:enable',
   PIN_DISABLE: 'pin:disable',
   PIN_RESET_AND_CLEAR_KEYS: 'pin:resetAndClearKeys',
@@ -128,6 +129,7 @@ export interface MaxScopeAPI {
 
   // Parent / Teacher PIN
   verifyPin(pin: string): Promise<boolean>;
+  lockSettings(): Promise<void>;
   enablePin(input: PinEnableInput): Promise<AppSettingsView>;
   disablePin(currentPin: string): Promise<AppSettingsView>;
   resetPinAndClearKeys(): Promise<AppSettingsView>;

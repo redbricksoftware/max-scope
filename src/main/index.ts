@@ -69,15 +69,37 @@ void app.whenReady().then(async () => {
   const configStore = new ConfigStore(app.getPath('userData'), defaultWorkspaceDir);
   const initialSettings = await configStore.getSettingsView();
   const storage = new LocalStorageProvider(initialSettings.workspacePath);
-  await storage.setWorkspaceFolder(initialSettings.workspacePath);
+  try {
+    await storage.setWorkspaceFolder(initialSettings.workspacePath);
+  } catch (error) {
+    console.warn(
+      `Failed to initialize workspace folder "${initialSettings.workspacePath}"; falling back to default "${defaultWorkspaceDir}".`,
+      error
+    );
+    await storage.setWorkspaceFolder(defaultWorkspaceDir);
+  }
 
   protocol.handle(MEDIA_PROTOCOL_SCHEME, (request) =>
     handleMediaRequest(request, (name) => storage.resolveMediaPath(name))
   );
 
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(permission === 'media');
-  });
+  session.defaultSession.setPermissionRequestHandler(
+    (_webContents, permission, callback, details) => {
+      if (permission !== 'media') {
+        callback(false);
+        return;
+      }
+      const mediaTypes =
+        details && 'mediaTypes' in details && Array.isArray(details.mediaTypes)
+          ? details.mediaTypes
+          : [];
+      if (mediaTypes.includes('audio')) {
+        callback(false);
+        return;
+      }
+      callback(mediaTypes.length === 0 || mediaTypes.every((type) => type === 'video'));
+    }
+  );
 
   registerIpcHandlers({
     ipcMain,

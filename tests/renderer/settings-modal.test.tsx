@@ -34,6 +34,7 @@ function createMockApi(): {
     saveApiKey: vi.fn().mockResolvedValue(makeSettings()),
     clearApiKey: vi.fn().mockResolvedValue(makeSettings()),
     verifyPin: vi.fn().mockResolvedValue(true),
+    lockSettings: vi.fn().mockResolvedValue(undefined),
     enablePin: vi.fn().mockResolvedValue(makeSettings({ pinEnabled: true })),
     disablePin: vi.fn().mockResolvedValue(makeSettings({ pinEnabled: false })),
     resetPinAndClearKeys: vi.fn().mockResolvedValue(makeSettings({ pinEnabled: false })),
@@ -119,7 +120,7 @@ describe('SettingsModal', () => {
       expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
     });
 
-    // Closing and reopening clears unlocked PIN and re-locks the modal
+    // Closing and reopening clears unlocked PIN, calls lockSettings, and re-locks the modal
     rerender(
       <SettingsModal
         isOpen={false}
@@ -128,6 +129,7 @@ describe('SettingsModal', () => {
         onSettingsUpdated={vi.fn()}
       />
     );
+    expect(mocks.lockSettings).toHaveBeenCalledTimes(1);
     rerender(
       <SettingsModal
         isOpen={true}
@@ -459,6 +461,103 @@ describe('SettingsModal', () => {
     });
     expect(screen.queryByLabelText('Enter 4-digit PIN')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Anthropic API Key')).toBeInTheDocument();
+  });
+
+  it('calls lockSettings on Escape, backdrop click, and Close button', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={onClose}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(mocks.lockSettings).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SettingsModal
+        isOpen={false}
+        settings={makeSettings()}
+        onClose={onClose}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={onClose}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }));
+    expect(mocks.lockSettings).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <SettingsModal
+        isOpen={false}
+        settings={makeSettings()}
+        onClose={onClose}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    rerender(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={onClose}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(mocks.lockSettings).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows accurate safeStorage unavailable warning copy', () => {
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings({ safeStorageAvailable: false })}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/API keys cannot be saved/i)).toBeInTheDocument();
+    expect(screen.getByText(/offline microscope viewing/i)).toBeInTheDocument();
+    expect(screen.queryByText(/local app protection/i)).not.toBeInTheDocument();
+  });
+
+  it('awaits async onWorkspaceChanged and surfaces reload failures in storageStatus', async () => {
+    mocks.chooseWorkspaceFolder.mockResolvedValue({
+      folderPath: '/Users/kid/Desktop/BioLab',
+      folderName: 'BioLab',
+      mediaDir: '/Users/kid/Desktop/BioLab/media',
+      dataFilePath: '/Users/kid/Desktop/BioLab/max-scope-data.json',
+      specimenCount: 0
+    });
+    const onWorkspaceChanged = vi.fn().mockRejectedValue(new Error('Reload failed'));
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={makeSettings()}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+        onWorkspaceChanged={onWorkspaceChanged}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose Folder' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Reload failed')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Switched workspace/i)).not.toBeInTheDocument();
   });
 });
 

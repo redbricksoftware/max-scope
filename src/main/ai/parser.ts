@@ -94,7 +94,8 @@ export function parseIdentifyResponse(rawText: string, hasGuess: boolean): Ident
       lookCloser: [...DEFAULT_LOOK_CLOSER]
     };
     if (hasGuess) {
-      fallback.guessFeedback = 'Read the discovery summary above to compare with your guess!';
+      fallback.guessFeedback =
+        "Nice guess! Click Reveal Answer when you're ready to see what we spotted.";
     }
     return fallback;
   }

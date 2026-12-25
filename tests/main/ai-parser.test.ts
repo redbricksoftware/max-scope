@@ -124,7 +124,10 @@ describe('parseIdentifyResponse', () => {
     expect(parsed.coolFacts.length).toBeGreaterThan(0);
     expect(parsed.lookCloser.length).toBeGreaterThan(0);
     expect(parsed.guessCorrect).toBeUndefined();
-    expect(parsed.guessFeedback).toBeTruthy();
+    expect(parsed.guessFeedback).toBe(
+      "Nice guess! Click Reveal Answer when you're ready to see what we spotted."
+    );
+    expect(parsed.guessFeedback).not.toMatch(/summary above/i);
   });
 
   it('handles empty or whitespace-only responses cleanly', () => {

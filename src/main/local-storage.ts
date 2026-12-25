@@ -385,11 +385,6 @@ export class LocalStorageProvider implements StorageProvider {
       }
 
       const target = data.specimens[index];
-      await this.safeUnlinkMedia(target.fileName);
-      if (target.thumbnailFileName) {
-        await this.safeUnlinkMedia(target.thumbnailFileName);
-      }
-
       data.specimens.splice(index, 1);
 
       // Clear dangling specimenId references across all quest step progress entries.
@@ -401,7 +396,13 @@ export class LocalStorageProvider implements StorageProvider {
         }
       }
 
+      // Persist index atomically first so a write failure never leaves dangling pointers.
       await this.writeDataAtomic(workspaceDir, data);
+
+      await this.safeUnlinkMedia(target.fileName).catch(() => undefined);
+      if (target.thumbnailFileName) {
+        await this.safeUnlinkMedia(target.thumbnailFileName).catch(() => undefined);
+      }
     });
   }
 

@@ -71,6 +71,7 @@ describe('prompts', () => {
     expect(withGuess).toContain('sugar');
     expect(withGuess).toContain('guessFeedback');
     expect(withGuess).toContain('guessCorrect');
+    expect(withGuess).toMatch(/without naming/i);
   });
 
   it('includes quest title and step prompt in quest verification prompt', () => {
@@ -271,7 +272,10 @@ describe('GeminiAIProvider', () => {
     });
     expect(chat.reply).toBe('Crystals form flat faces.');
     const chatPayload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
-    expect(chatPayload.contents[0].role).toBe('model');
+    expect(chatPayload.contents[0].role).toBe('user');
+    expect(chatPayload.contents).toEqual([
+      { role: 'user', parts: [{ text: 'Why flat faces?' }] }
+    ]);
     expect(chatPayload.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(2048);
 
     const verify = await provider.verifyQuestStep({
@@ -288,6 +292,36 @@ describe('GeminiAIProvider', () => {
     expect(await provider.testConnection()).toEqual({ ok: true });
     const connPayload = JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string);
     expect(connPayload.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(128);
+  });
+
+  it('normalizes followUpChat contents by dropping leading model turns and merging same-role turns', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse({ candidates: [{ content: { parts: [{ text: 'Merged!' }] } }] })
+      );
+
+    const provider = new GeminiAIProvider(apiKey, model, fetchMock);
+    await provider.followUpChat({
+      specimenTitle: 'Salt Crystal',
+      analysisSummary: 'Tiny cubes.',
+      history: [
+        { id: '0', role: 'assistant', content: 'Welcome!', createdAt: '2026-01-01T00:00:00Z' },
+        { id: '1', role: 'user', content: 'First', createdAt: '2026-01-01T00:01:00Z' },
+        { id: '2', role: 'user', content: 'Second', createdAt: '2026-01-01T00:02:00Z' },
+        { id: '3', role: 'assistant', content: 'Reply A', createdAt: '2026-01-01T00:03:00Z' },
+        { id: '4', role: 'assistant', content: 'Reply B', createdAt: '2026-01-01T00:04:00Z' }
+      ],
+      question: 'Follow up?',
+      ageLevel: '10-13'
+    });
+
+    const payload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(payload.contents).toEqual([
+      { role: 'user', parts: [{ text: 'First' }, { text: 'Second' }] },
+      { role: 'model', parts: [{ text: 'Reply A' }, { text: 'Reply B' }] },
+      { role: 'user', parts: [{ text: 'Follow up?' }] }
+    ]);
   });
 });
 
@@ -504,6 +538,33 @@ describe('error mapping and secret scrubbing', () => {
       expect(conn.ok).toBe(false);
       expect(conn.error).toBeTruthy();
       expect(conn.error).not.toContain(secretKey);
+    });
+
+    it(`${name}: passes a timeout signal and maps TimeoutError/AbortError to NETWORK_ERROR`, async () => {
+      for (const errorName of ['TimeoutError', 'AbortError']) {
+        const timeoutErr = new DOMException('Request timed out', errorName);
+        const fetchMock = vi.fn().mockRejectedValue(timeoutErr);
+        const provider = make(fetchMock);
+
+        await expect(
+          provider.identifySpecimen({
+            imageBase64: SAMPLE_IMAGE,
+            mimeType: 'image/jpeg',
+            ageLevel: '6-9'
+          })
+        ).rejects.toSatisfy((err: unknown) => {
+          expect(err).toBeInstanceOf(AIProviderError);
+          const aiErr = err as AIProviderError;
+          expect(aiErr.code).toBe('NETWORK_ERROR');
+          expect(aiErr.message).toBe(
+            'The AI request timed out. Check your internet connection and try again.'
+          );
+          return true;
+        });
+
+        const init = fetchMock.mock.calls[0][1] as RequestInit;
+        expect(init.signal).toBeDefined();
+      }
     });
   }
 });

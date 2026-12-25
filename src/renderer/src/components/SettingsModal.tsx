@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -27,7 +27,7 @@ export interface SettingsModalProps {
   settings: AppSettingsView;
   onClose: () => void;
   onSettingsUpdated: (next: AppSettingsView) => void;
-  onWorkspaceChanged?: (info: WorkspaceInfo) => void;
+  onWorkspaceChanged?: (info: WorkspaceInfo) => void | Promise<void>;
   initialSection?: SettingsSection;
   notice?: string | null;
 }
@@ -136,10 +136,24 @@ export function SettingsModal({
   const aiSectionRef = useRef<HTMLElement | null>(null);
   const storageSectionRef = useRef<HTMLElement | null>(null);
   const securitySectionRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
 
-  // Always clear unlocked PIN and transient input state when the modal closes.
+  const lockIfOpen = useCallback(() => {
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      void window.maxScope.lockSettings?.();
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    lockIfOpen();
+    onClose();
+  }, [lockIfOpen, onClose]);
+
+  // Always clear unlocked PIN, re-lock main process, and reset transient state when the modal closes.
   useEffect(() => {
     if (!isOpen) {
+      lockIfOpen();
       setUnlockedPin(null);
       setPinEntry('');
       setPinError(null);
@@ -153,13 +167,21 @@ export function SettingsModal({
       return;
     }
 
+    wasOpenRef.current = true;
     setSelectedProvider(settings.activeProvider);
     setModelDrafts({
       anthropic: settings.models.anthropic,
       gemini: settings.models.gemini,
       openai: settings.models.openai
     });
-  }, [isOpen]);
+  }, [isOpen, lockIfOpen]);
+
+  // Ensure main-process settings re-lock if the modal unmounts while open.
+  useEffect(() => {
+    return () => {
+      lockIfOpen();
+    };
+  }, [lockIfOpen]);
 
   // Keep model inputs in sync when settings update externally.
   useEffect(() => {
@@ -177,12 +199,12 @@ export function SettingsModal({
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   const isLocked = settings.pinEnabled && unlockedPin === null;
 
@@ -428,7 +450,7 @@ export function SettingsModal({
       if (!info) {
         return;
       }
-      onWorkspaceChanged?.(info);
+      await onWorkspaceChanged?.(info);
       const updated = await window.maxScope.getSettings();
       onSettingsUpdated(updated);
       setStorageStatus({
@@ -522,7 +544,7 @@ export function SettingsModal({
       aria-label="Settings"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
-          onClose();
+          handleClose();
         }
       }}
     >
@@ -549,7 +571,7 @@ export function SettingsModal({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close settings"
             className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
@@ -712,8 +734,9 @@ export function SettingsModal({
                   <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
-                      OS keychain encryption is unavailable on this system. Keys are stored with
-                      local app protection.
+                      OS keychain/secure storage is unavailable on this system, so API keys cannot
+                      be saved. Offline microscope viewing, capture, Field Notebook, and manual
+                      Quests keep working normally.
                     </span>
                   </div>
                 )}

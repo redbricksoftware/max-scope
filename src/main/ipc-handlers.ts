@@ -190,6 +190,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     unlockSettings(typeof pin === 'string' ? pin : '')
   );
 
+  register(IPC_CHANNELS.PIN_LOCK, () => {
+    lockSettings();
+  });
+
   register(IPC_CHANNELS.PIN_ENABLE, async (input: unknown) => {
     const payload = input as PinEnableInput;
     if (await configStore.isPinEnabled()) {
@@ -432,21 +436,30 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
         };
       }
 
+      const latest = await storage.getSpecimen(specimen.id);
+      if (!latest) {
+        return {
+          matches: true,
+          feedback: result.feedback,
+          confidence: result.confidence
+        };
+      }
+
       const updatedQuest = await storage.setQuestStepCompletion({
         questId: payload.questId,
         stepId: payload.stepId,
         completed: true,
-        specimenId: specimen.id,
+        specimenId: latest.id,
         verifiedByAI: true
       });
 
-      const alreadyLinked = specimen.questLinks.some(
+      const alreadyLinked = latest.questLinks.some(
         (link) => link.questId === payload.questId && link.stepId === payload.stepId
       );
       if (!alreadyLinked) {
-        await storage.updateSpecimen(specimen.id, {
+        await storage.updateSpecimen(latest.id, {
           questLinks: [
-            ...specimen.questLinks,
+            ...latest.questLinks,
             { questId: payload.questId, stepId: payload.stepId }
           ]
         });

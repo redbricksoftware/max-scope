@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -235,6 +235,24 @@ describe('ConfigStore', () => {
     const view2 = await store.getSettingsView();
     expect(view2.workspacePath).toBe(defaultWorkspaceDir);
     expect(view2.models).toEqual(DEFAULT_MODELS);
+  });
+
+  it('re-throws non-ENOENT/non-SyntaxError filesystem errors instead of silently returning defaults', async () => {
+    // Creating a directory where config.json is expected causes readFile to fail with EISDIR.
+    await mkdir(join(userDataDir, 'config.json'));
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+
+    await expect(store.getSettingsView()).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  it('writes config.json with 0o600 permissions', async () => {
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+    await store.setAgeLevel('14+');
+
+    if (process.platform !== 'win32') {
+      const info = await stat(join(userDataDir, 'config.json'));
+      expect(info.mode & 0o777).toBe(0o600);
+    }
   });
 });
 

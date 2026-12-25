@@ -4,8 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent
+  type PointerEvent as ReactPointerEvent
 } from 'react';
 import {
   AlertCircle,
@@ -55,6 +54,7 @@ export interface LiveScopeViewProps {
   onSpecimenUpdated: (specimen: Specimen) => void;
   onQuestVerified: (quest: QuestWithProgress, specimen: Specimen) => void;
   onOpenSpecimenInNotebook: (specimenId: string) => void;
+  onRecordingChange?: (isRecording: boolean) => void;
 }
 
 type LowerTab = 'ai' | 'recent';
@@ -181,7 +181,8 @@ export function LiveScopeView({
   onSpecimenCreated,
   onSpecimenUpdated,
   onQuestVerified,
-  onOpenSpecimenInNotebook
+  onOpenSpecimenInNotebook,
+  onRecordingChange
 }: LiveScopeViewProps) {
   const {
     devices,
@@ -309,6 +310,48 @@ export function LiveScopeView({
     return () => observer.disconnect();
   }, []);
 
+  // Inform parent shell when video recording starts/stops so tab switches can warn.
+  useEffect(() => {
+    onRecordingChange?.(isRecording);
+  }, [isRecording, onRecordingChange]);
+
+  useEffect(() => {
+    return () => {
+      onRecordingChange?.(false);
+    };
+  }, [onRecordingChange]);
+
+  // Attach a non-passive native wheel listener so preventDefault() never warns.
+  useEffect(() => {
+    const el = viewportContainerRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (status !== 'ready') return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
+      setViewport((prev) => {
+        const nextZoom = roundZoom(prev.zoom + delta);
+        const clampedPan = clampPanForViewport(
+          nextZoom,
+          prev.centerX,
+          prev.centerY,
+          prev.panX,
+          prev.panY
+        );
+        return {
+          ...prev,
+          zoom: nextZoom,
+          panX: clampedPan.panX,
+          panY: clampedPan.panY
+        };
+      });
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [status]);
+
   // Cleanup recorder and timers on unmount.
   useEffect(() => {
     unmountedRef.current = false;
@@ -398,13 +441,6 @@ export function LiveScopeView({
       setCenterMode: false
     }));
   }, []);
-
-  const handleWheelZoom = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (status !== 'ready') return;
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
-    applyZoom(viewport.zoom + delta);
-  };
 
   const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (status !== 'ready' || e.button !== 0) return;
@@ -927,7 +963,6 @@ export function LiveScopeView({
         {/* Center Dark Charcoal Live Viewport */}
         <div
           ref={viewportContainerRef}
-          onWheel={handleWheelZoom}
           className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-lab-charcoal shadow-inner"
         >
           {/* Active Quest Banner */}

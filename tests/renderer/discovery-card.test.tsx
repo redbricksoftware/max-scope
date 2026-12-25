@@ -97,6 +97,7 @@ function createMockApi(): {
     saveApiKey: vi.fn(),
     clearApiKey: vi.fn(),
     verifyPin: vi.fn(),
+    lockSettings: vi.fn().mockResolvedValue(undefined),
     enablePin: vi.fn(),
     disablePin: vi.fn(),
     resetPinAndClearKeys: vi.fn(),

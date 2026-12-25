@@ -1,5 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
 import { PinRequiredError } from '@shared/errors';
@@ -404,8 +404,16 @@ export class ConfigStore {
       const content = await readFile(this.configFilePath, 'utf8');
       const parsed: unknown = JSON.parse(content);
       return this.sanitizeConfig(parsed);
-    } catch {
-      return this.createDefaultConfig();
+    } catch (error) {
+      if (
+        error instanceof SyntaxError ||
+        (typeof error === 'object' &&
+          error !== null &&
+          (error as NodeJS.ErrnoException).code === 'ENOENT')
+      ) {
+        return this.createDefaultConfig();
+      }
+      throw error;
     }
   }
 
@@ -415,8 +423,13 @@ export class ConfigStore {
       this.userDataDir,
       `${CONFIG_FILE_NAME}.tmp.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}`
     );
-    await writeFile(tmpPath, JSON.stringify(config, null, 2), 'utf8');
-    await rename(tmpPath, this.configFilePath);
+    try {
+      await writeFile(tmpPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
+      await rename(tmpPath, this.configFilePath);
+    } catch (error) {
+      await unlink(tmpPath).catch(() => undefined);
+      throw error;
+    }
   }
 
   private async updateConfig(

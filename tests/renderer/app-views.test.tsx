@@ -87,6 +87,7 @@ function createMockApi(overrides: Partial<MaxScopeAPI> = {}): MaxScopeAPI {
     saveApiKey: vi.fn(async () => makeSettings()),
     clearApiKey: vi.fn(async () => makeSettings()),
     verifyPin: vi.fn(async () => true),
+    lockSettings: vi.fn(async () => undefined),
     enablePin: vi.fn(async () => makeSettings()),
     disablePin: vi.fn(async () => makeSettings()),
     resetPinAndClearKeys: vi.fn(async () => makeSettings()),

@@ -28,6 +28,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('ai');
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
 
   const reloadWorkspaceData = useCallback(async () => {
     const [nextSpecimens, nextQuests] = await Promise.all([
@@ -72,6 +73,24 @@ export function App() {
       cancelled = true;
     };
   }, []);
+
+  const handleTabChange = useCallback(
+    (nextTab: AppTab) => {
+      if (nextTab === activeTab) {
+        return;
+      }
+      if (isRecording && nextTab !== 'live') {
+        const confirmed = window.confirm(
+          'A video recording is in progress. Switching tabs will stop and discard it. Switch anyway?'
+        );
+        if (!confirmed) {
+          return;
+        }
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab, isRecording]
+  );
 
   const handleAgeLevelChange = async (ageLevel: AgeLevel) => {
     if (!settings || settings.ageLevel === ageLevel) {
@@ -227,7 +246,7 @@ export function App() {
     <div className="flex h-full flex-col bg-lab-bg text-slate-900">
       <TopNav
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
         ageLevel={settings.ageLevel}
         onAgeLevelChange={handleAgeLevelChange}
         workspaceName={settings.workspaceName}
@@ -265,6 +284,7 @@ export function App() {
             onSpecimenUpdated={handleSpecimenUpdated}
             onQuestVerified={handleQuestVerified}
             onOpenSpecimenInNotebook={handleOpenSpecimenInNotebook}
+            onRecordingChange={setIsRecording}
           />
         )}
 

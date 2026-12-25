@@ -53,7 +53,7 @@ export function buildIdentifyUserPrompt(req: IdentifyRequest): string {
 
   if (hasGuess) {
     fields.push(
-      '- "guessFeedback": kind, encouraging 1-2 sentence response directly addressing the student’s guess',
+      '- "guessFeedback": kind, encouraging 1-2 sentence response directly addressing the student’s guess (when guessCorrect is false, give an encouraging clue/hint WITHOUT naming or giving away the specimen)',
       '- "guessCorrect": boolean (true if the guess matches or is very close, false otherwise)'
     );
   }
@@ -66,7 +66,7 @@ export function buildIdentifyUserPrompt(req: IdentifyRequest): string {
 
   if (hasGuess) {
     lines.push(
-      `The student guessed: "${req.userGuess!.trim()}". Evaluate their guess kindly and accurately in the same JSON object.`
+      `The student guessed: "${req.userGuess!.trim()}". Evaluate their guess kindly and accurately in the same JSON object. If guessCorrect is false, give an encouraging clue or hint WITHOUT naming or giving away the specimen inside guessFeedback.`
     );
   }
 

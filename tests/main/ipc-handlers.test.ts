@@ -188,12 +188,49 @@ describe('registerIpcHandlers', () => {
     );
     expect(afterClear.apiKeys.openai).toEqual({ configured: false });
 
-    // Re-locking blocks privileged handlers again
-    controller.lockSettings();
+    // Re-locking via PIN_LOCK IPC channel blocks privileged handlers again
+    await ipcMain.invoke(IPC_CHANNELS.PIN_LOCK);
     expect(controller.isSettingsUnlocked()).toBe(false);
     await expect(
       ipcMain.invoke(IPC_CHANNELS.SETTINGS_UPDATE, { activeProvider: 'gemini' })
     ).rejects.toThrow(PinRequiredError);
+  });
+
+  it('skips questLinks update cleanly if specimen is deleted while AI_VERIFY_QUEST_STEP is in flight', async () => {
+    await configStore.setActiveProvider('openai');
+    await configStore.setApiKey('openai', 'sk-test-openai-verify-race');
+    setup();
+
+    const saved = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3]),
+      width: 640,
+      height: 480
+    });
+
+    fetchMock.mockImplementationOnce(async () => {
+      // Simulate user deleting the specimen while the AI request is in flight.
+      await storage.deleteSpecimen(saved.id);
+      return makeOpenAIJsonResponse({
+        matches: true,
+        feedback: 'Looks great!',
+        confidence: 'high'
+      });
+    });
+
+    const result = await ipcMain.invoke<{ matches: boolean; feedback: string; quest?: unknown }>(
+      IPC_CHANNELS.AI_VERIFY_QUEST_STEP,
+      {
+        specimenId: saved.id,
+        imageBase64: Buffer.from('img').toString('base64'),
+        mimeType: 'image/jpeg',
+        questId: 'kitchen-lab',
+        stepId: 'kitchen-crystals'
+      }
+    );
+
+    expect(result.matches).toBe(true);
+    expect(result.quest).toBeUndefined();
+    expect(await storage.getSpecimen(saved.id)).toBeNull();
   });
 
   it('resetPinAndClearKeys clears PIN and all stored keys and resets unlock state', async () => {

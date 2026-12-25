@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -407,6 +407,31 @@ describe('LocalStorageProvider', () => {
 
     // Deleting unknown specimen ID is a no-op
     await expect(storage.deleteSpecimen('does-not-exist')).resolves.toBeUndefined();
+  });
+
+  it('keeps media files on disk if updating max-scope-data.json fails during deleteSpecimen', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) {
+      return;
+    }
+    const storage = new LocalStorageProvider(workspaceA);
+    const photo = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3, 4]),
+      width: 640,
+      height: 480,
+      title: 'Protected Sample'
+    });
+    const mediaPath = storage.resolveMediaPath(photo.fileName);
+
+    await chmod(workspaceA, 0o555);
+    try {
+      await expect(storage.deleteSpecimen(photo.id)).rejects.toThrow();
+    } finally {
+      await chmod(workspaceA, 0o755);
+    }
+
+    // Index could not be updated, so media file must remain intact.
+    expect(await exists(mediaPath)).toBe(true);
+    expect(await storage.getSpecimen(photo.id)).not.toBeNull();
   });
 
   it('merges custom quests with starter quests and supports create, edit, delete, and progress updates', async () => {

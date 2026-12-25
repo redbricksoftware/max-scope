@@ -1,5 +1,7 @@
 import { AIProviderError } from '@shared/errors';
 
+const REQUEST_TIMEOUT_MS = 45_000;
+
 const MODEL_NOT_FOUND_PATTERN =
   /model\b.*(?:not found|does not exist|unavailable|not supported)|unknown model|invalid model/i;
 
@@ -119,11 +121,28 @@ function isNetworkFailure(error: unknown): boolean {
   return false;
 }
 
+function isTimeoutFailure(error: unknown): boolean {
+  if (error && typeof error === 'object') {
+    const name = (error as { name?: unknown }).name;
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function mapRequestError(error: unknown, ctx: RequestContext): AIProviderError {
   if (error instanceof AIProviderError) {
     const scrubbed = scrubSecret(error.message, ctx.apiKey);
     if (scrubbed === error.message) return error;
     return new AIProviderError(scrubbed, { code: error.code, status: error.status });
+  }
+
+  if (isTimeoutFailure(error)) {
+    return new AIProviderError(
+      'The AI request timed out. Check your internet connection and try again.',
+      { code: 'NETWORK_ERROR' }
+    );
   }
 
   if (isNetworkFailure(error)) {
@@ -164,7 +183,12 @@ export async function postJson(
 
   let response: Response;
   try {
-    response = await fetchImpl(url, init);
+    const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const signal =
+      init.signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([init.signal, timeoutSignal])
+        : (init.signal ?? timeoutSignal);
+    response = await fetchImpl(url, { ...init, signal });
   } catch (error) {
     throw mapRequestError(error, ctx);
   }

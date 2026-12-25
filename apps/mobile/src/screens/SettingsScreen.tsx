@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -361,10 +362,10 @@ export function SettingsScreen({
   }, [configStore, onPinUnlockedChanged, onSettingsUpdated]);
 
   const handleSelectProvider = async (provider: BYOKProviderKind) => {
-    const previous = settings.activeProvider;
+    const previous = selectedProvider;
     setSelectedProvider(provider);
     setAiStatus(null);
-    if (provider === settings.activeProvider) {
+    if (provider === settings.activeProvider || !settings.apiKeys[provider].configured) {
       return;
     }
     setBusyAction('provider');
@@ -615,6 +616,29 @@ export function SettingsScreen({
     }
   };
 
+  const applyNewPin = async (pin: string) => {
+    const updated = await configStore.setPin(pin);
+    onSettingsUpdated(updated);
+
+    let unlocked = false;
+    if (AppState.currentState === 'active' && mountedRef.current) {
+      try {
+        unlocked = await configStore.verifyPin(pin);
+        if (AppState.currentState !== 'active' || !mountedRef.current) {
+          configStore.lockPin();
+          unlocked = false;
+        }
+      } catch {
+        configStore.lockPin();
+        unlocked = false;
+      }
+    } else {
+      configStore.lockPin();
+    }
+
+    onPinUnlockedChanged(unlocked);
+  };
+
   const handleEnablePin = async () => {
     setSecurityStatus(null);
     const check = validateNewPinPair(newPin, confirmPin);
@@ -624,14 +648,10 @@ export function SettingsScreen({
     }
     setBusyAction('enablePin');
     try {
-      const updated = await configStore.setPin(newPin);
-      // Keep the current Settings visit unlocked after setting a new PIN.
-      const unlocked = await configStore.verifyPin(newPin);
+      await applyNewPin(newPin);
       if (!mountedRef.current) {
         return;
       }
-      onSettingsUpdated(updated);
-      onPinUnlockedChanged(unlocked);
       setNewPin('');
       setConfirmPin('');
       setSecurityStatus({
@@ -676,13 +696,10 @@ export function SettingsScreen({
         }
         return;
       }
-      const updated = await configStore.setPin(newPin);
-      const unlocked = await configStore.verifyPin(newPin);
+      await applyNewPin(newPin);
       if (!mountedRef.current) {
         return;
       }
-      onSettingsUpdated(updated);
-      onPinUnlockedChanged(unlocked);
       setCurrentPinForChange('');
       setNewPin('');
       setConfirmPin('');

@@ -12,6 +12,31 @@ import { computeNormalizedView } from '../camera/viewport-math';
 export const IPHONE_USB_GUIDANCE_MESSAGE =
   'iPhone does not allow apps to access raw USB UVC microscopes due to Apple platform restrictions. Use the built-in camera (including a clip-on lens) or import a photo instead.';
 
+export const MAX_VIDEO_DURATION_SEC = 45;
+export const MAX_VIDEO_FILE_BYTES = 25 * 1024 * 1024;
+
+export type VideoSizeValidationResult = { ok: true } | { ok: false; message: string };
+
+/**
+ * Guards against reading oversized video clips into memory as base64 on mobile devices.
+ */
+export function validateRecordedVideoSize(
+  sizeBytes: number | null | undefined
+): VideoSizeValidationResult {
+  if (
+    typeof sizeBytes === 'number' &&
+    Number.isFinite(sizeBytes) &&
+    sizeBytes > MAX_VIDEO_FILE_BYTES
+  ) {
+    return {
+      ok: false,
+      message:
+        'That video is larger than 25 MB and cannot be saved safely on this device. Try recording a shorter clip.'
+    };
+  }
+  return { ok: true };
+}
+
 export interface UsbNoticeContext {
   isViewingSources?: boolean;
   tappedUsb?: boolean;

@@ -74,6 +74,7 @@ import type { MobileConfigStore } from '../storage/mobile-config-store';
 import type { MobileStorageProvider } from '../storage/mobile-storage';
 import { theme } from '../theme';
 import {
+  MAX_VIDEO_DURATION_SEC,
   buildAIAnalysisFromResponse,
   computePreviewTransform,
   createIdentifyRequestGuard,
@@ -81,7 +82,8 @@ import {
   formatRecordingDuration,
   normalizeImportedPhoto,
   resolveCameraPermissionRecovery,
-  screenPointToNormalized
+  screenPointToNormalized,
+  validateRecordedVideoSize
 } from './live-scope-logic';
 
 export type CaptureMode = 'photo' | 'video';
@@ -110,7 +112,27 @@ export interface LiveScopeScreenProps {
 
 const ZOOM_BUTTON_STEP = 1.25;
 const TAP_SLOP_PX = 8;
-const MAX_VIDEO_DURATION_SEC = 180;
+const RECORD_STOP_TIMEOUT_MS = 5000;
+
+interface RecordingSession {
+  discarded: boolean;
+}
+
+function addSpecimenFlag(map: Record<string, true>, id: string): Record<string, true> {
+  if (map[id]) {
+    return map;
+  }
+  return { ...map, [id]: true };
+}
+
+function removeSpecimenFlag(map: Record<string, true>, id: string): Record<string, true> {
+  if (!map[id]) {
+    return map;
+  }
+  const next = { ...map };
+  delete next[id];
+  return next;
+}
 
 function detectPlatformInfo(): PlatformInfo {
   if (Platform.OS === 'ios') {
@@ -234,27 +256,34 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
     const [sheetPreviewUri, setSheetPreviewUri] = useState<string | null>(null);
     const [sheetImageBase64, setSheetImageBase64] = useState<string | null>(null);
     const [sheetError, setSheetError] = useState<string | null>(null);
-    const [isIdentifying, setIsIdentifying] = useState(false);
-    const [isCheckingQuest, setIsCheckingQuest] = useState(false);
-    const [isSendingChat, setIsSendingChat] = useState(false);
+    const [identifyingById, setIdentifyingById] = useState<Record<string, true>>({});
+    const [checkingQuestById, setCheckingQuestById] = useState<Record<string, true>>({});
+    const [sendingChatById, setSendingChatById] = useState<Record<string, true>>({});
     const [questFeedback, setQuestFeedback] = useState<QuestCheckResult | null>(null);
 
     const cameraRef = useRef<CameraView | null>(null);
     const identifyGuardRef = useRef(createIdentifyRequestGuard());
+    const sheetSpecimenIdRef = useRef<string | null>(null);
     const viewportRef = useRef(viewport);
     const previewSizeRef = useRef(previewSize);
     const isRecordingRef = useRef(false);
     const recordingStartRef = useRef<number>(0);
     const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-    const discardRecordingRef = useRef(false);
+    const activeRecordingSessionRef = useRef<RecordingSession | null>(null);
+    const activeRecordPromiseRef = useRef<Promise<void> | null>(null);
     const lastPinchDistRef = useRef<number | null>(null);
     const lastPanRef = useRef({ x: 0, y: 0 });
     const wasMultiTouchRef = useRef(false);
     const grantLocationRef = useRef<{ x: number; y: number } | null>(null);
 
+    sheetSpecimenIdRef.current = sheetSpecimen?.id ?? null;
     viewportRef.current = viewport;
     previewSizeRef.current = previewSize;
     isRecordingRef.current = isRecording;
+
+    const isIdentifying = sheetSpecimen ? Boolean(identifyingById[sheetSpecimen.id]) : false;
+    const isCheckingQuest = sheetSpecimen ? Boolean(checkingQuestById[sheetSpecimen.id]) : false;
+    const isSendingChat = sheetSpecimen ? Boolean(sendingChatById[sheetSpecimen.id]) : false;
 
     const hasApiKey = Boolean(settings.apiKeys[settings.activeProvider]?.configured);
 
@@ -278,15 +307,51 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
       if (!isRecordingRef.current) {
         return;
       }
-      discardRecordingRef.current = true;
+      const session = activeRecordingSessionRef.current;
+      if (session) {
+        session.discarded = true;
+      }
       clearRecordingTimer();
-      try {
-        cameraRef.current?.stopRecording();
-      } catch {
+
+      if (!cameraRef.current) {
+        if (activeRecordingSessionRef.current === session) {
+          activeRecordingSessionRef.current = null;
+          activeRecordPromiseRef.current = null;
+        }
         setRecordingActive(false);
         setRecordingElapsedMs(0);
-        discardRecordingRef.current = false;
+        return;
       }
+
+      try {
+        cameraRef.current.stopRecording();
+      } catch {
+        // Fall through to await active promise / reset state cleanly.
+      }
+
+      const activePromise = activeRecordPromiseRef.current;
+      if (activePromise) {
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        try {
+          await Promise.race([
+            activePromise,
+            new Promise<void>((resolve) => {
+              timeoutId = setTimeout(resolve, RECORD_STOP_TIMEOUT_MS);
+            })
+          ]);
+        } finally {
+          if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+          }
+        }
+      }
+
+      if (activeRecordingSessionRef.current === session) {
+        activeRecordingSessionRef.current = null;
+        activeRecordPromiseRef.current = null;
+      }
+      setRecordingActive(false);
+      setRecordingElapsedMs(0);
     }, [clearRecordingTimer, setRecordingActive]);
 
     const confirmLeaveIfRecording = useCallback((): Promise<boolean> => {
@@ -332,7 +397,9 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         unsubscribe();
         clearRecordingTimer();
         if (isRecordingRef.current) {
-          discardRecordingRef.current = true;
+          if (activeRecordingSessionRef.current) {
+            activeRecordingSessionRef.current.discarded = true;
+          }
           try {
             cameraRef.current?.stopRecording();
           } catch {
@@ -452,14 +519,17 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         if (!hasApiKey) {
           return;
         }
-        if (identifyGuardRef.current.isInFlight(specimen.id)) {
+        const targetSpecimenId = specimen.id;
+        if (identifyGuardRef.current.isInFlight(targetSpecimenId)) {
           return;
         }
 
-        setSheetError(null);
-        setIsIdentifying(true);
+        if (sheetSpecimenIdRef.current === targetSpecimenId) {
+          setSheetError(null);
+        }
+        setIdentifyingById((prev) => addSpecimenFlag(prev, targetSpecimenId));
         try {
-          const outcome = await identifyGuardRef.current.run(specimen.id, async () => {
+          const outcome = await identifyGuardRef.current.run(targetSpecimenId, async () => {
             const apiKey = await configStore.getDecryptedApiKey(settings.activeProvider);
             if (!apiKey) {
               throw new Error('Add an AI API key in Settings before identifying specimens.');
@@ -487,20 +557,24 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
 
             const nextTitle =
               options.revealImmediately && !specimen.title.trim() ? aiAnalysis.title : undefined;
-            return storage.updateSpecimen(specimen.id, {
+            return storage.updateSpecimen(targetSpecimenId, {
               aiAnalysis,
               ...(nextTitle ? { title: nextTitle } : {})
             });
           });
 
           if (outcome.started) {
-            setSheetSpecimen(outcome.value);
+            if (sheetSpecimenIdRef.current === targetSpecimenId) {
+              setSheetSpecimen(outcome.value);
+            }
             onSpecimenUpdated?.(outcome.value);
           }
         } catch (err) {
-          setSheetError(formatErrorMessage(err, 'Could not identify this specimen right now.'));
+          if (sheetSpecimenIdRef.current === targetSpecimenId) {
+            setSheetError(formatErrorMessage(err, 'Could not identify this specimen right now.'));
+          }
         } finally {
-          setIsIdentifying(identifyGuardRef.current.hasAnyInFlight());
+          setIdentifyingById((prev) => removeSpecimenFlag(prev, targetSpecimenId));
         }
       },
       [configStore, hasApiKey, onSpecimenUpdated, resolveSpecimenBase64, settings, storage]
@@ -508,6 +582,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
 
     const openDiscoverySheet = useCallback(
       (specimen: Specimen, previewUri: string, imageBase64?: string) => {
+        sheetSpecimenIdRef.current = specimen.id;
         setSheetSpecimen(specimen);
         setSheetPreviewUri(previewUri);
         setSheetImageBase64(imageBase64 ?? null);
@@ -601,14 +676,24 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             return;
           }
         }
-        setCameraMountError(null);
-        setCameraReady(false);
-        await sourceManager.selectSource(source.id);
+        const prevSourceId = sourceState.activeSource?.id;
+        if (source.id === prevSourceId) {
+          await sourceManager.selectSource(source.id);
+          if (source.source === 'photo-import') {
+            await handleImportPhoto();
+          }
+          return;
+        }
+        const nextState = await sourceManager.selectSource(source.id);
+        if (nextState.activeSource?.id !== prevSourceId) {
+          setCameraMountError(null);
+          setCameraReady(false);
+        }
         if (source.source === 'photo-import') {
           await handleImportPhoto();
         }
       },
-      [confirmLeaveIfRecording, handleImportPhoto, sourceManager]
+      [confirmLeaveIfRecording, handleImportPhoto, sourceManager, sourceState.activeSource?.id]
     );
 
     const handleCapturePhoto = useCallback(
@@ -678,11 +763,15 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
 
     const handleToggleVideoRecording = useCallback(async () => {
       if (isRecordingRef.current) {
-        discardRecordingRef.current = false;
+        if (activeRecordingSessionRef.current) {
+          activeRecordingSessionRef.current.discarded = false;
+        }
         clearRecordingTimer();
         try {
           cameraRef.current?.stopRecording();
         } catch (err) {
+          activeRecordingSessionRef.current = null;
+          activeRecordPromiseRef.current = null;
           setRecordingActive(false);
           setRecordingElapsedMs(0);
           setStatusBanner(formatErrorMessage(err, 'Could not stop video recording cleanly.'));
@@ -700,7 +789,8 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         await requestMicrophonePermission().catch(() => undefined);
       }
 
-      discardRecordingRef.current = false;
+      const session: RecordingSession = { discarded: false };
+      activeRecordingSessionRef.current = session;
       recordingStartRef.current = Date.now();
       setRecordingElapsedMs(0);
       setRecordingActive(true);
@@ -709,45 +799,62 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         setRecordingElapsedMs(Date.now() - recordingStartRef.current);
       }, 500);
 
-      try {
-        const result = await cameraRef.current.recordAsync({
-          maxDuration: MAX_VIDEO_DURATION_SEC
-        });
-        const durationMs = Math.max(0, Date.now() - recordingStartRef.current);
+      const recordTask = (async () => {
+        try {
+          const result = await cameraRef.current!.recordAsync({
+            maxDuration: MAX_VIDEO_DURATION_SEC
+          });
+          const durationMs = Math.max(0, Date.now() - recordingStartRef.current);
 
-        if (discardRecordingRef.current) {
-          if (result?.uri) {
-            await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
+          if (session.discarded) {
+            if (result?.uri) {
+              await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
+            }
+            return;
           }
-          return;
-        }
 
-        if (!result?.uri) {
-          throw new Error('Video recording finished without a file.');
-        }
+          if (!result?.uri) {
+            throw new Error('Video recording finished without a file.');
+          }
 
-        const base64 = await readUriAsBase64(result.uri);
-        const videoBytes = base64ToBytes(base64);
-        const specimen = await storage.saveVideo({
-          videoBytes,
-          mimeType: Platform.OS === 'ios' ? 'video/quicktime' : 'video/mp4',
-          width: 1280,
-          height: 720,
-          durationMs
-        });
-        onSpecimenCreated?.(specimen);
-        openDiscoverySheet(specimen, storage.resolveMediaUri(specimen.fileName));
-        await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
-      } catch (err) {
-        if (!discardRecordingRef.current) {
-          setStatusBanner(formatErrorMessage(err, 'Could not record video. Please try again.'));
+          const fileInfo = await FileSystem.getInfoAsync(result.uri);
+          const fileSize = fileInfo.exists && 'size' in fileInfo ? fileInfo.size : undefined;
+          const sizeCheck = validateRecordedVideoSize(fileSize);
+          if (!sizeCheck.ok) {
+            await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
+            setStatusBanner(sizeCheck.message);
+            return;
+          }
+
+          const base64 = await readUriAsBase64(result.uri);
+          const videoBytes = base64ToBytes(base64);
+          const specimen = await storage.saveVideo({
+            videoBytes,
+            mimeType: Platform.OS === 'ios' ? 'video/quicktime' : 'video/mp4',
+            width: 1280,
+            height: 720,
+            durationMs
+          });
+          onSpecimenCreated?.(specimen);
+          openDiscoverySheet(specimen, storage.resolveMediaUri(specimen.fileName));
+          await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
+        } catch (err) {
+          if (!session.discarded) {
+            setStatusBanner(formatErrorMessage(err, 'Could not record video. Please try again.'));
+          }
+        } finally {
+          if (activeRecordingSessionRef.current === session) {
+            clearRecordingTimer();
+            activeRecordingSessionRef.current = null;
+            activeRecordPromiseRef.current = null;
+            setRecordingActive(false);
+            setRecordingElapsedMs(0);
+          }
         }
-      } finally {
-        clearRecordingTimer();
-        discardRecordingRef.current = false;
-        setRecordingActive(false);
-        setRecordingElapsedMs(0);
-      }
+      })();
+
+      activeRecordPromiseRef.current = recordTask;
+      await recordTask;
     }, [
       cameraReady,
       clearRecordingTimer,
@@ -769,32 +876,47 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
     }, [captureMode, handleCapturePhoto, handleToggleVideoRecording]);
 
     const handleRevealAnswer = useCallback(async () => {
-      if (!sheetSpecimen?.aiAnalysis) {
+      const targetSpecimen = sheetSpecimen;
+      if (!targetSpecimen?.aiAnalysis) {
         return;
       }
-      setSheetError(null);
+      const targetSpecimenId = targetSpecimen.id;
+      if (sheetSpecimenIdRef.current === targetSpecimenId) {
+        setSheetError(null);
+      }
       try {
-        const nextTitle = !sheetSpecimen.title.trim() ? sheetSpecimen.aiAnalysis.title : undefined;
-        const updated = await storage.updateSpecimen(sheetSpecimen.id, {
+        const nextTitle = !targetSpecimen.title.trim() ? targetSpecimen.aiAnalysis.title : undefined;
+        const updated = await storage.updateSpecimen(targetSpecimenId, {
           aiAnalysis: {
-            ...sheetSpecimen.aiAnalysis,
+            ...targetSpecimen.aiAnalysis,
             revealed: true
           },
           ...(nextTitle ? { title: nextTitle } : {})
         });
-        setSheetSpecimen(updated);
+        if (sheetSpecimenIdRef.current === targetSpecimenId) {
+          setSheetSpecimen(updated);
+        }
         onSpecimenUpdated?.(updated);
       } catch (err) {
-        setSheetError(formatErrorMessage(err, 'Could not reveal the answer right now.'));
+        if (sheetSpecimenIdRef.current === targetSpecimenId) {
+          setSheetError(formatErrorMessage(err, 'Could not reveal the answer right now.'));
+        }
       }
     }, [onSpecimenUpdated, sheetSpecimen, storage]);
 
     const handleCheckQuestStep = useCallback(async () => {
-      if (!sheetSpecimen || !activeQuestStep || !hasApiKey) {
+      const targetSpecimen = sheetSpecimen;
+      if (!targetSpecimen || !activeQuestStep || !hasApiKey) {
         return;
       }
-      setSheetError(null);
-      setIsCheckingQuest(true);
+      const targetSpecimenId = targetSpecimen.id;
+      if (checkingQuestById[targetSpecimenId]) {
+        return;
+      }
+      if (sheetSpecimenIdRef.current === targetSpecimenId) {
+        setSheetError(null);
+      }
+      setCheckingQuestById((prev) => addSpecimenFlag(prev, targetSpecimenId));
       try {
         const apiKey = await configStore.getDecryptedApiKey(settings.activeProvider);
         if (!apiKey) {
@@ -805,7 +927,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           apiKey,
           settings.models[settings.activeProvider]
         );
-        const { base64, mimeType } = await resolveSpecimenBase64(sheetSpecimen);
+        const { base64, mimeType } = await resolveSpecimenBase64(targetSpecimen);
         const result = await provider.verifyQuestStep({
           imageBase64: base64,
           mimeType,
@@ -813,25 +935,30 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           stepPrompt: activeQuestStep.stepPrompt,
           ageLevel: settings.ageLevel
         });
-        setQuestFeedback({ matches: result.matches, feedback: result.feedback });
+        if (sheetSpecimenIdRef.current === targetSpecimenId) {
+          setQuestFeedback({ matches: result.matches, feedback: result.feedback });
+        }
 
         if (result.matches) {
           const updatedQuest = await storage.setQuestStepCompletion({
             questId: activeQuestStep.questId,
             stepId: activeQuestStep.stepId,
             completed: true,
-            specimenId: sheetSpecimen.id,
+            specimenId: targetSpecimenId,
             verifiedByAI: true
           });
-          onQuestVerified?.(updatedQuest, sheetSpecimen);
+          onQuestVerified?.(updatedQuest, targetSpecimen);
         }
       } catch (err) {
-        setSheetError(formatErrorMessage(err, 'Could not check this quest step right now.'));
+        if (sheetSpecimenIdRef.current === targetSpecimenId) {
+          setSheetError(formatErrorMessage(err, 'Could not check this quest step right now.'));
+        }
       } finally {
-        setIsCheckingQuest(false);
+        setCheckingQuestById((prev) => removeSpecimenFlag(prev, targetSpecimenId));
       }
     }, [
       activeQuestStep,
+      checkingQuestById,
       configStore,
       hasApiKey,
       onQuestVerified,
@@ -843,11 +970,18 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
 
     const handleSendChatQuestion = useCallback(
       async (question: string): Promise<boolean> => {
-        if (!sheetSpecimen?.aiAnalysis?.revealed || !hasApiKey) {
+        const targetSpecimen = sheetSpecimen;
+        if (!targetSpecimen?.aiAnalysis?.revealed || !hasApiKey) {
           return false;
         }
-        setSheetError(null);
-        setIsSendingChat(true);
+        const targetSpecimenId = targetSpecimen.id;
+        if (sendingChatById[targetSpecimenId]) {
+          return false;
+        }
+        if (sheetSpecimenIdRef.current === targetSpecimenId) {
+          setSheetError(null);
+        }
+        setSendingChatById((prev) => addSpecimenFlag(prev, targetSpecimenId));
         try {
           const apiKey = await configStore.getDecryptedApiKey(settings.activeProvider);
           if (!apiKey) {
@@ -859,33 +993,37 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             settings.models[settings.activeProvider]
           );
           const response = await provider.followUpChat({
-            specimenTitle: sheetSpecimen.aiAnalysis.title,
-            analysisSummary: sheetSpecimen.aiAnalysis.summary,
-            history: sheetSpecimen.chatHistory,
+            specimenTitle: targetSpecimen.aiAnalysis.title,
+            analysisSummary: targetSpecimen.aiAnalysis.summary,
+            history: targetSpecimen.chatHistory,
             question,
             ageLevel: settings.ageLevel
           });
 
           const now = new Date().toISOString();
           const nextHistory: ChatMessage[] = [
-            ...sheetSpecimen.chatHistory,
+            ...targetSpecimen.chatHistory,
             { id: generateUuid(), role: 'user', content: question, createdAt: now },
             { id: generateUuid(), role: 'assistant', content: response.reply, createdAt: now }
           ];
-          const updated = await storage.updateSpecimen(sheetSpecimen.id, {
+          const updated = await storage.updateSpecimen(targetSpecimenId, {
             chatHistory: nextHistory
           });
-          setSheetSpecimen(updated);
+          if (sheetSpecimenIdRef.current === targetSpecimenId) {
+            setSheetSpecimen(updated);
+          }
           onSpecimenUpdated?.(updated);
-          return true;
+          return sheetSpecimenIdRef.current === targetSpecimenId;
         } catch (err) {
-          setSheetError(formatErrorMessage(err, 'Could not send your follow-up question.'));
+          if (sheetSpecimenIdRef.current === targetSpecimenId) {
+            setSheetError(formatErrorMessage(err, 'Could not send your follow-up question.'));
+          }
           return false;
         } finally {
-          setIsSendingChat(false);
+          setSendingChatById((prev) => removeSpecimenFlag(prev, targetSpecimenId));
         }
       },
-      [configStore, hasApiKey, onSpecimenUpdated, settings, sheetSpecimen, storage]
+      [configStore, hasApiKey, onSpecimenUpdated, sendingChatById, settings, sheetSpecimen, storage]
     );
 
     const handleModeSwitch = useCallback(
@@ -1096,8 +1234,13 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             </View>
           ) : (
             <>
-              <View style={styles.gestureSurface} {...panResponder.panHandlers}>
+              <View
+                style={styles.gestureSurface}
+                pointerEvents="box-only"
+                {...panResponder.panHandlers}
+              >
                 <View
+                  pointerEvents="none"
                   style={[
                     styles.transformedMedia,
                     {
@@ -1118,6 +1261,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                     />
                   ) : (
                     <CameraView
+                      key={sourceState.activeSource?.id ?? 'default'}
                       ref={cameraRef}
                       style={StyleSheet.absoluteFill}
                       facing={cameraFacing}

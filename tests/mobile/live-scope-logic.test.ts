@@ -5,6 +5,8 @@ import {
   resetViewport
 } from '../../apps/mobile/src/camera/viewport-math';
 import {
+  MAX_VIDEO_DURATION_SEC,
+  MAX_VIDEO_FILE_BYTES,
   buildAIAnalysisFromResponse,
   computeCrosshairPosition,
   computePreviewTransform,
@@ -15,7 +17,8 @@ import {
   normalizeImportedPhoto,
   resolveCameraPermissionRecovery,
   screenPointToNormalized,
-  shouldShowIphoneUsbNotice
+  shouldShowIphoneUsbNotice,
+  validateRecordedVideoSize
 } from '../../apps/mobile/src/screens/live-scope-logic';
 import type { Specimen } from '@max-scope/core';
 
@@ -324,6 +327,22 @@ describe('live-scope-logic', () => {
       expect(hidden.analyzedAt).toBe('2026-12-25T12:00:00.000Z');
       response.coolFacts.push('mutated');
       expect(hidden.coolFacts).toEqual(['Veins also support the leaf.']);
+    });
+  });
+
+  describe('validateRecordedVideoSize', () => {
+    it('caps video recording at 45s and rejects clips over 25 MB', () => {
+      expect(MAX_VIDEO_DURATION_SEC).toBe(45);
+      expect(MAX_VIDEO_FILE_BYTES).toBe(25 * 1024 * 1024);
+
+      expect(validateRecordedVideoSize(undefined)).toEqual({ ok: true });
+      expect(validateRecordedVideoSize(MAX_VIDEO_FILE_BYTES)).toEqual({ ok: true });
+
+      const oversized = validateRecordedVideoSize(MAX_VIDEO_FILE_BYTES + 1);
+      expect(oversized.ok).toBe(false);
+      if (!oversized.ok) {
+        expect(oversized.message).toContain('25 MB');
+      }
     });
   });
 });

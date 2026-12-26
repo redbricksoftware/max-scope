@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertTriangle, Delete, Lock, Unlock, X } from 'lucide-react-native';
 import {
   formatSettingsError,
@@ -43,6 +43,7 @@ export function PinLockModal({
   onResetPinAndClearKeys,
   onClose
 }: PinLockModalProps) {
+  const insets = useSafeAreaInsets();
   const [pinEntry, setPinEntry] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -139,7 +140,17 @@ export function PinLockModal({
         }
       }}
     >
-      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
+      <View
+        style={[
+          styles.safeArea,
+          {
+            paddingTop: insets.top,
+            paddingBottom: insets.bottom,
+            paddingLeft: insets.left,
+            paddingRight: insets.right
+          }
+        ]}
+      >
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <View style={styles.headerIcon}>
@@ -324,7 +335,7 @@ export function PinLockModal({
             )}
           </View>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }

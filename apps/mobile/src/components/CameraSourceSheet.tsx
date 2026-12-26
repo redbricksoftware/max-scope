@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, Check, Images, Info, RefreshCw, Usb, X } from 'lucide-react-native';
 import type {
   CameraSourceState,
@@ -63,6 +64,7 @@ export function CameraSourceSheet({
   onSelectSource,
   onRefresh
 }: CameraSourceSheetProps) {
+  const insets = useSafeAreaInsets();
   const [tappedUsb, setTappedUsb] = useState(false);
 
   const showIphoneNotice = shouldShowIphoneUsbNotice(platform, {
@@ -93,7 +95,7 @@ export function CameraSourceSheet({
           onPress={handleClose}
           accessibilityLabel="Close camera source picker"
         />
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, theme.spacing.md) }]}>
           <View style={styles.handle} />
 
           <View style={styles.header}>

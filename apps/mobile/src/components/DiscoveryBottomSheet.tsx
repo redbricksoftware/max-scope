@@ -13,6 +13,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   getSpecimenDisplayTitle,
   type AIConfidence,
@@ -114,6 +115,7 @@ export function DiscoveryBottomSheet({
   onOpenInNotebook,
   onClearError
 }: DiscoveryBottomSheetProps) {
+  const insets = useSafeAreaInsets();
   const [guessInput, setGuessInput] = useState('');
   const [showGuessForm, setShowGuessForm] = useState(false);
   const [chatInput, setChatInput] = useState('');
@@ -183,7 +185,7 @@ export function DiscoveryBottomSheet({
           accessibilityLabel="Close discovery sheet"
         />
 
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, theme.spacing.md) }]}>
           <View style={styles.handle} />
 
           <View style={styles.header}>

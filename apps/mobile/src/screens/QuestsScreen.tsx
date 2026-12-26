@@ -13,7 +13,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   createAIProvider,
   type ActiveQuestStepRef,
@@ -117,6 +117,7 @@ export function QuestsScreen({
   onOpenSpecimenInNotebook,
   onOpenSettings
 }: QuestsScreenProps) {
+  const insets = useSafeAreaInsets();
   const [togglingByKey, setTogglingByKey] = useState<Record<string, true>>({});
   const [deletingById, setDeletingById] = useState<Record<string, true>>({});
   const [viewError, setViewError] = useState<string | null>(null);
@@ -734,7 +735,17 @@ export function QuestsScreen({
         onRequestClose={closeVerifyModal}
         presentationStyle="fullScreen"
       >
-        <SafeAreaView style={styles.modalSafe} edges={['top', 'bottom', 'left', 'right']}>
+        <View
+          style={[
+            styles.modalSafe,
+            {
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right
+            }
+          ]}
+        >
           <View style={styles.modalHeader}>
             <View style={styles.modalTitleWrap}>
               <Text style={styles.modalTitle} numberOfLines={1}>
@@ -863,7 +874,7 @@ export function QuestsScreen({
               </View>
             )}
           </ScrollView>
-        </SafeAreaView>
+        </View>
       </Modal>
 
       {/* Create / Edit Custom Quest Modal */}
@@ -873,7 +884,17 @@ export function QuestsScreen({
         onRequestClose={closeEditorModal}
         presentationStyle="fullScreen"
       >
-        <SafeAreaView style={styles.modalSafe} edges={['top', 'bottom', 'left', 'right']}>
+        <View
+          style={[
+            styles.modalSafe,
+            {
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right
+            }
+          ]}
+        >
           <KeyboardAvoidingView
             style={styles.modalRoot}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1033,7 +1054,7 @@ export function QuestsScreen({
               </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
-        </SafeAreaView>
+        </View>
       </Modal>
     </View>
   );

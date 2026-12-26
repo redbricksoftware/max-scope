@@ -15,7 +15,7 @@ import {
   View,
   useWindowDimensions
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
   ActiveQuestStepRef,
   AppSettingsView,
@@ -104,6 +104,7 @@ function SpecimenDetailModal({
   onSpecimenDeleted,
   onQuestVerified
 }: SpecimenDetailModalProps) {
+  const insets = useSafeAreaInsets();
   const [titleDraft, setTitleDraft] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -344,7 +345,17 @@ function SpecimenDetailModal({
       onRequestClose={handleClose}
       presentationStyle="fullScreen"
     >
-      <SafeAreaView style={styles.modalSafe} edges={['top', 'bottom', 'left', 'right']}>
+      <View
+        style={[
+          styles.modalSafe,
+          {
+            paddingTop: insets.top,
+            paddingBottom: insets.bottom,
+            paddingLeft: insets.left,
+            paddingRight: insets.right
+          }
+        ]}
+      >
         <KeyboardAvoidingView
           style={styles.modalRoot}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -588,7 +599,7 @@ function SpecimenDetailModal({
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }

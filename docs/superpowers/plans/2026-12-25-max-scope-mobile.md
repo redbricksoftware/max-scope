@@ -14,7 +14,7 @@
 
 - Zero regressions across all 15 existing desktop test files (189 tests), `tsc` (node + web), `electron-vite build`, `electron-builder.yml`, `scripts/release-mac.sh`, `.github/workflows/release.yml`, and `scripts/eval/`.
 - `@max-scope/core` must contain zero `node:*` imports and use `AbortController` + `setTimeout` instead of `AbortSignal.timeout` for Hermes compatibility.
-- App identifier `com.maxscope.app`, display name `Max-Scope`, reuse `build/icon.png` for mobile app icon / adaptive icon / splash.
+- App identifier `com.redbricksoftware.maxscope`, display name `Max-Scope`, reuse `build/icon.png` for mobile app icon / adaptive icon / splash.
 - `MAX_CURATED_MODELS_PER_PROVIDER = 6`; `DEFAULT_MODELS` = `{ anthropic: 'claude-opus-5-6', gemini: 'gemini-3.8-flash', openai: 'gpt-6.3-astra' }`; `RECOMMENDED_MODEL_IDS` = Anthropic `['claude-opus-5-6', 'claude-sonnet-5-6']`, Gemini `['gemini-3.8-flash', 'gemini-pro-latest']`, OpenAI `[]`.
 - API keys encrypted in iOS Keychain / Android Keystore via `expo-secure-store`; never logged or stored in plaintext.
 - 4-digit PIN hashed with random salt; `resetPinAndClearKeys` wipes PIN and all API keys atomically; `disablePin` and `setPin` serialized.
@@ -91,10 +91,10 @@
 
 **Interfaces:**
 - Consumes: `@max-scope/core`, `build/icon.png`.
-- Produces: runnable Expo SDK 52 workspace config (`com.maxscope.app`, iOS camera + photo library usage strings, Android `CAMERA` + `android.hardware.usb.host` feature + permissions, Metro monorepo resolution for `packages/core`), and `apps/mobile/src/theme.ts` color/spacing tokens.
+- Produces: runnable Expo SDK 52 workspace config (`com.redbricksoftware.maxscope`, iOS camera + photo library usage strings, Android `CAMERA` + `android.hardware.usb.host` feature + permissions, Metro monorepo resolution for `packages/core`), and `apps/mobile/src/theme.ts` color/spacing tokens.
 
 - [ ] **Step 1: Write the failing test** (`tests/mobile/config.test.ts`)
-  - Assert `apps/mobile/app.json` has `expo.name === 'Max-Scope'`, `expo.ios.bundleIdentifier === 'com.maxscope.app'`, `expo.android.package === 'com.maxscope.app'`, `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `android.permission.CAMERA`, and `expo-camera` / `expo-image-picker` / `expo-secure-store` plugins.
+  - Assert `apps/mobile/app.json` has `expo.name === 'Max-Scope'`, `expo.ios.bundleIdentifier === 'com.redbricksoftware.maxscope'`, `expo.android.package === 'com.redbricksoftware.maxscope'`, `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `android.permission.CAMERA`, and `expo-camera` / `expo-image-picker` / `expo-secure-store` plugins.
   - Assert `apps/mobile/assets/icon.png`, `adaptive-icon.png`, and `splash-icon.png` exist.
   - Assert `theme.colors.teal === '#0D9488'`, `theme.colors.background === '#F8FAFC'`, `theme.colors.slate === '#0F172A'`.
 

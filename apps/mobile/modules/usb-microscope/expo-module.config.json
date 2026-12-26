@@ -4,6 +4,6 @@
     "modules": ["UsbMicroscopeModule"]
   },
   "android": {
-    "modules": ["com.maxscope.usbmicroscope.UsbMicroscopeModule"]
+    "modules": ["com.redbricksoftware.maxscope.usbmicroscope.UsbMicroscopeModule"]
   }
 }

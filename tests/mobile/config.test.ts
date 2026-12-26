@@ -46,8 +46,8 @@ describe('apps/mobile Expo configuration and branding', () => {
 
     const { expo } = appJson;
     expect(expo.name).toBe('Max-Scope');
-    expect(expo.ios?.bundleIdentifier).toBe('com.maxscope.app');
-    expect(expo.android?.package).toBe('com.maxscope.app');
+    expect(expo.ios?.bundleIdentifier).toBe('com.redbricksoftware.maxscope');
+    expect(expo.android?.package).toBe('com.redbricksoftware.maxscope');
     expect(expo.ios?.supportsTablet).toBe(true);
 
     expect(typeof expo.ios?.infoPlist?.NSCameraUsageDescription).toBe('string');
@@ -158,7 +158,7 @@ describe('apps/mobile Expo configuration and branding', () => {
 
     expect(readFileSync(podspecPath, 'utf8')).toContain("s.name           = 'UsbMicroscope'");
     const gradle = readFileSync(gradlePath, 'utf8');
-    expect(gradle).toContain("group = 'com.maxscope.usbmicroscope'");
-    expect(gradle).toContain('namespace "com.maxscope.usbmicroscope"');
+    expect(gradle).toContain("group = 'com.redbricksoftware.maxscope.usbmicroscope'");
+    expect(gradle).toContain('namespace "com.redbricksoftware.maxscope.usbmicroscope"');
   });
 });

@@ -1,11 +1,11 @@
 apply plugin: 'com.android.library'
 apply plugin: 'expo-module-gradle-plugin'
 
-group = 'com.maxscope.usbmicroscope'
+group = 'com.redbricksoftware.maxscope.usbmicroscope'
 version = '0.2.0'
 
 android {
-  namespace "com.maxscope.usbmicroscope"
+  namespace "com.redbricksoftware.maxscope.usbmicroscope"
   defaultConfig {
     versionCode 1
     versionName "0.2.0"

@@ -1,4 +1,4 @@
-package com.maxscope.usbmicroscope
+package com.redbricksoftware.maxscope.usbmicroscope
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver

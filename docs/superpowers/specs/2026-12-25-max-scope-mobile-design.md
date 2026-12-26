@@ -38,7 +38,7 @@ Bring the full **Max-Scope** kids (ages 6–16) and teachers science microscope 
 
 - **Desktop compatibility:** existing root-level Electron build, `release-mac.sh`, `.github/workflows/release.yml`, `scripts/eval/`, and all 15 desktop test files must continue passing with zero regressions.
 - **Hermes runtime safety:** `@max-scope/core` must contain zero `node:*` imports and use `AbortController` + `setTimeout` instead of `AbortSignal.timeout`.
-- **Identity & branding:** bundle/application ID `com.maxscope.app`, display name `Max-Scope`, reuse `build/icon.png` (Option 4 minimal geometric discovery icon).
+- **Identity & branding:** bundle/application ID `com.redbricksoftware.maxscope`, display name `Max-Scope`, reuse `build/icon.png` (Option 4 minimal geometric discovery icon).
 - **Model curation:** `MAX_CURATED_MODELS_PER_PROVIDER = 6`, `DEFAULT_MODELS` = `claude-opus-5-6` / `gemini-3.8-flash` / `gpt-6.3-astra`.
 - **Security:** 4-digit PIN hashed with random salt; `resetPinAndClearKeys` wipes PIN and all stored API keys atomically; `disablePin` and `setPin` serialized.
 - **Local tooling note:** Xcode and CocoaPods are installed locally; Android SDK is not yet installed, so Android native builds run once Android Studio/SDK or EAS Build is configured.

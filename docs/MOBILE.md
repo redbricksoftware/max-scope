@@ -2,7 +2,7 @@
 
 Max-Scope Mobile (`apps/mobile`) is the React Native + Expo SDK 52 app for iOS (iPhone + iPad) and Android. It shares pure, Hermes-safe domain logic, AI providers, prompts, curated model catalog, and starter quests with the Electron desktop app via [`packages/core`](../packages/core/src/index.ts) (`@max-scope/core`).
 
-- **App Identifier:** `com.maxscope.app`
+- **App Identifier:** `com.redbricksoftware.maxscope`
 - **Display Name:** `Max-Scope`
 - **Architecture:** 100% local-first offline capture and storage (`expo-file-system`), Keychain/Keystore API key encryption (`expo-secure-store`), salted 4-digit Parent/Teacher PIN lock, and a 4-tab touch UI (`Live Scope`, `Notebook`, `Quests`, `Settings`).
 - **Stubbed Future Services:** `CloudStorageStub` and `HostedAIStub` remain disabled placeholders inside `@max-scope/core`.
@@ -14,7 +14,7 @@ Max-Scope Mobile (`apps/mobile`) is the React Native + Expo SDK 52 app for iOS (
 **Expo Go cannot load custom native modules.** Max-Scope Mobile discovers and talks to USB UVC microscopes through the local native Expo module at [`apps/mobile/modules/usb-microscope`](../apps/mobile/modules/usb-microscope/index.ts):
 
 - **iPadOS:** [`UsbMicroscopeModule.swift`](../apps/mobile/modules/usb-microscope/ios/UsbMicroscopeModule.swift) uses `AVFoundation` (`AVCaptureDevice.DiscoverySession` with `.external`) plus connect/disconnect notifications.
-- **Android:** [`UsbMicroscopeModule.kt`](../apps/mobile/modules/usb-microscope/android/src/main/java/com/maxscope/usbmicroscope/UsbMicroscopeModule.kt) uses `UsbManager` to filter USB Video Class (`0x0E` / `USB_CLASS_VIDEO`) devices, manage runtime USB permission prompts via `BroadcastReceiver`, and emit attach/detach events.
+- **Android:** [`UsbMicroscopeModule.kt`](../apps/mobile/modules/usb-microscope/android/src/main/java/com/redbricksoftware/maxscope/usbmicroscope/UsbMicroscopeModule.kt) uses `UsbManager` to filter USB Video Class (`0x0E` / `USB_CLASS_VIDEO`) devices, manage runtime USB permission prompts via `BroadcastReceiver`, and emit attach/detach events.
 
 Because those bindings require compiled native Swift/Kotlin code, manifest USB host features, and custom runtime permissions, you must build an **Expo Dev Client / Prebuild** binary (`npx expo run:ios` or `npx expo run:android`). In Expo Go, web, or environments without native linking, `UsbMicroscopeNative` safely falls back to no-ops and the app continues to work with built-in cameras and Photo Library Import.
 
@@ -80,6 +80,6 @@ Mobile pure-logic tests under `tests/mobile/` run inside the same Vitest suite w
 - **Forgot PIN Reset:** `resetPinAndClearKeys()` atomically wipes the PIN and all stored API keys from SecureStore and `config.json`, leaving photos, videos, notes, and Science Quests untouched on disk.
 - **Guess-First Spoiler Guard:** Unrevealed `aiAnalysis` titles, identifications, and summaries stay hidden in Notebook search, gallery cards, share captions, and exported workspace summaries.
 - **Signing & Distribution:**
-  - **iOS:** Use bundle ID `com.maxscope.app` with your Apple Developer Team in Xcode or EAS Build (`eas.json`). Keep provisioning profiles, `.p12` certificates, and App Store Connect keys out of git.
-  - **Android:** Use package `com.maxscope.app`. Store upload keystores and passwords in CI secrets or local untracked config — never commit keystores to the repository.
+  - **iOS:** Use bundle ID `com.redbricksoftware.maxscope` with your Apple Developer Team in Xcode or EAS Build (`eas.json`). Keep provisioning profiles, `.p12` certificates, and App Store Connect keys out of git.
+  - **Android:** Use package `com.redbricksoftware.maxscope`. Store upload keystores and passwords in CI secrets or local untracked config — never commit keystores to the repository.
   - **Desktop Unchanged:** Root Electron signing, `electron-builder.yml`, `scripts/release-mac.sh`, and `.github/workflows/release.yml` remain completely independent of `apps/mobile`.

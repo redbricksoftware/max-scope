@@ -65,6 +65,11 @@ interface PersistedConfig {
 }
 
 function resolveElectronSafeStorage(): SafeStorageLike | undefined {
+  // Outside the Electron runtime, `require('electron')` resolves to the npm launcher,
+  // which downloads the Electron binary as a side effect of being loaded.
+  if (!process.versions.electron) {
+    return undefined;
+  }
   const loaders: Array<() => unknown> = [
     () => (typeof require === 'function' ? require('electron') : undefined),
     () => createRequire(import.meta.url)('electron')

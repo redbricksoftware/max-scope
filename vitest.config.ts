@@ -21,13 +21,31 @@ export default defineConfig({
   },
   test: {
     globals: false,
-    environment: 'node',
-    environmentMatchGlobs: [['tests/renderer/**', 'jsdom'], ['tests/e2e/desktop-workflows.e2e.test.tsx', 'jsdom']],
-    include: ['tests/**/*.test.{ts,tsx}'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['tests/**/*.test.{ts,tsx}'],
+          exclude: ['tests/renderer/**', 'tests/e2e/desktop-workflows.e2e.test.tsx']
+        }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'renderer',
+          environment: 'jsdom',
+          include: [
+            'tests/renderer/**/*.test.{ts,tsx}',
+            'tests/e2e/desktop-workflows.e2e.test.tsx'
+          ]
+        }
+      }
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],
-      all: true,
       include: [
         'packages/core/src/**/*.ts',
         'src/main/**/*.ts',

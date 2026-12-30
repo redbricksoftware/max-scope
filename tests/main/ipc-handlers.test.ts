@@ -1,9 +1,15 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ConfigStore, type SecretCipher } from '@main/config-store';
-import { registerIpcHandlers, type IpcMainLike } from '@main/ipc-handlers';
+import {
+  registerIpcHandlers,
+  type DialogLike,
+  type IpcMainLike,
+  type ShellLike,
+  type SystemPreferencesLike
+} from '@main/ipc-handlers';
 import { LocalStorageProvider } from '@main/local-storage';
 import { PinRequiredError } from '@shared/errors';
 import { IPC_CHANNELS } from '@shared/ipc';
@@ -62,9 +68,9 @@ describe('registerIpcHandlers', () => {
   let ipcMain: FakeIpcMain;
   let configStore: ConfigStore;
   let storage: LocalStorageProvider;
-  let dialog: { showOpenDialog: ReturnType<typeof vi.fn> };
-  let shell: { showItemInFolder: ReturnType<typeof vi.fn> };
-  let systemPreferences: { askForMediaAccess: ReturnType<typeof vi.fn> };
+  let dialog: { showOpenDialog: Mock<DialogLike['showOpenDialog']> };
+  let shell: { showItemInFolder: Mock<ShellLike['showItemInFolder']> };
+  let systemPreferences: { askForMediaAccess: Mock<SystemPreferencesLike['askForMediaAccess']> };
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {

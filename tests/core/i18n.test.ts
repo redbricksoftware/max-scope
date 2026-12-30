@@ -254,4 +254,63 @@ describe('@max-scope/core i18n engine', () => {
       expect(followUp).toContain(info.englishName);
     }
   });
+
+  it('covers locale-utils, translator, and localizeQuest fallback branches', () => {
+    expect(resolveSupportedLocale(null)).toBe('en');
+    expect(resolveSupportedLocale(['', 'xx-YY', 'fr_CA'])).toBe('fr');
+    expect(resolveSupportedLocale(['xx-YY'])).toBe('en');
+    expect(resolveSupportedLocale([42 as unknown as string, 'es-ES'])).toBe('es');
+    expect(getLocaleInfo('xx' as never).code).toBe('en');
+
+    // detectDeviceLocale fallback through Intl and when Intl throws
+    const origIntl = Intl.DateTimeFormat;
+    try {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { languages: ['xx-XX'], language: 'xx-YY' },
+        configurable: true
+      });
+      Intl.DateTimeFormat = (() => ({
+        resolvedOptions: () => ({ locale: 'pt-BR' })
+      })) as unknown as typeof Intl.DateTimeFormat;
+      expect(detectDeviceLocale()).toBe('pt');
+
+      Intl.DateTimeFormat = (() => {
+        throw new Error('no intl');
+      }) as unknown as typeof Intl.DateTimeFormat;
+      expect(detectDeviceLocale()).toBe('en');
+    } finally {
+      Intl.DateTimeFormat = origIntl;
+    }
+
+    const customDate = formatLocalizedDate(new Date('2026-12-27T12:00:00.000Z'), 'en', {
+      year: 'numeric'
+    });
+    expect(customDate).toContain('2026');
+    expect(formatLocalizedNumber(12.345, 'en', { maximumFractionDigits: 1 })).toBe('12.3');
+
+    // Unknown key fallback
+    expect(t('en', 'missing.key' as never)).toBe('missing.key');
+
+    // Unknown built-in quest ID and unknown step ID inside known built-in quest
+    const unknownBuiltIn: Quest = {
+      ...STARTER_QUESTS[0],
+      id: 'unknown-quest',
+      builtIn: true
+    };
+    expect(localizeQuest(unknownBuiltIn, 'es')).toBe(unknownBuiltIn);
+
+    const questWithUnknownStep: Quest = {
+      ...STARTER_QUESTS[0],
+      steps: [
+        ...STARTER_QUESTS[0].steps,
+        { id: 'unknown-step', prompt: 'Original prompt', hint: 'Original hint' }
+      ]
+    };
+    const localized = localizeQuest(questWithUnknownStep, 'es');
+    expect(localized.steps[localized.steps.length - 1]).toEqual({
+      id: 'unknown-step',
+      prompt: 'Original prompt',
+      hint: 'Original hint'
+    });
+  });
 });

@@ -6,11 +6,23 @@ import { GeminiAIProvider } from '@main/ai/gemini';
 import { OpenAIAIProvider } from '@main/ai/openai';
 import { createAIProvider } from '@main/ai/factory';
 import {
+  getJson,
+  mapHttpError,
+  mapRequestError,
+  postJson,
+  scrubSecret
+} from '@main/ai/errors';
+import {
+  buildFollowUpSystemPrompt,
   buildFollowUpUserPrompt,
   buildIdentifyUserPrompt,
+  buildLanguageGuidance,
   buildQuestVerifyPrompt,
-  buildSystemPrompt
+  buildSystemPrompt,
+  sanitizeChatHistory,
+  sanitizePromptField
 } from '@main/ai/prompts';
+import type { SupportedLocale } from '@shared/types';
 
 const SAMPLE_IMAGE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
 
@@ -802,5 +814,207 @@ describe('listModels', () => {
     await expect(openaiAbort.listModels()).rejects.toMatchObject({
       code: 'NETWORK_ERROR'
     });
+  });
+
+  it('covers secret scrubbing, HTTP/request error mapping, and abort edge cases', async () => {
+    expect(scrubSecret('', 'sk-12345678')).toBe('');
+    expect(scrubSecret('key is abc', 'abc')).toBe('key is abc');
+    const rawKey = 'sk-key+with/special=chars';
+    expect(scrubSecret(`echo ${encodeURIComponent(rawKey)}`, rawKey)).toBe('echo [REDACTED]');
+
+    const ctx = { apiKey: 'sk-secret-1234', providerLabel: 'TestAI', model: 'm-sk-secret-1234' };
+    expect(mapHttpError(500, '   ', ctx).message).toBe(
+      'TestAI request failed (500). Please try again.'
+    );
+    expect(mapHttpError(500, JSON.stringify({ error: 'plain string err' }), ctx).message).toContain(
+      'plain string err'
+    );
+    expect(mapHttpError(500, JSON.stringify({ message: 'top msg' }), ctx).message).toContain(
+      'top msg'
+    );
+    expect(mapHttpError(500, JSON.stringify({ other: 1 }), ctx).message).toContain('{"other":1}');
+    const longBody = 'x'.repeat(250);
+    expect(mapHttpError(500, longBody, ctx).message).toContain('...');
+    expect(mapHttpError(403, 'denied', ctx).code).toBe('INVALID_KEY');
+    expect(mapHttpError(400, JSON.stringify({ error: { message: 'unknown model foo' } }), ctx).code).toBe(
+      'INVALID_MODEL'
+    );
+    expect(mapHttpError(400, JSON.stringify({ error: { message: 'bad image' } }), ctx).code).toBe(
+      'PROVIDER_ERROR'
+    );
+    expect(mapHttpError(404, 'missing', ctx).code).toBe('INVALID_MODEL');
+
+    const cleanProviderErr = new AIProviderError('clean message', { code: 'RATE_LIMITED', status: 429 });
+    expect(mapRequestError(cleanProviderErr, ctx)).toBe(cleanProviderErr);
+    const leakedProviderErr = new AIProviderError('bad sk-secret-1234', {
+      code: 'PROVIDER_ERROR',
+      status: 500
+    });
+    expect(mapRequestError(leakedProviderErr, ctx).message).toBe('bad [REDACTED]');
+    expect(mapRequestError({ name: 'TimeoutError' }, ctx).code).toBe('NETWORK_ERROR');
+    expect(mapRequestError({ name: 'AbortError' }, ctx).code).toBe('NETWORK_ERROR');
+    expect(mapRequestError(new TypeError('Failed to fetch'), ctx).code).toBe('NETWORK_ERROR');
+    expect(mapRequestError({ code: 'ENOTFOUND' }, ctx).code).toBe('NETWORK_ERROR');
+    expect(mapRequestError({ message: 'ECONNRESET happened' }, ctx).code).toBe('NETWORK_ERROR');
+    expect(mapRequestError({ cause: { code: 'ECONNREFUSED' } }, ctx).code).toBe('NETWORK_ERROR');
+    const circular: { cause?: unknown; message: string } = { message: 'weird failure' };
+    circular.cause = circular;
+    expect(mapRequestError(circular, ctx).code).toBe('PROVIDER_ERROR');
+    expect(mapRequestError('boom', ctx).message).toBe('TestAI error: boom');
+    expect(mapRequestError('', ctx).message).toBe('TestAI encountered an unexpected error.');
+
+    // Pre-aborted external signal with and without reason
+    const abortWithReason = new AbortController();
+    abortWithReason.abort(new Error('user canceled'));
+    const signalSpy = vi.fn().mockRejectedValue(new DOMException('aborted', 'AbortError'));
+    await expect(
+      postJson(signalSpy, 'https://example.test/api', { signal: abortWithReason.signal }, ctx)
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+
+    const abortNoReason = new AbortController();
+    abortNoReason.abort();
+    await expect(
+      getJson(signalSpy, 'https://example.test/api', { signal: abortNoReason.signal }, ctx)
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+
+    // Mid-flight external abort
+    const midAbort = new AbortController();
+    const pendingFetch = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+        midAbort.abort();
+      });
+    });
+    await expect(
+      postJson(pendingFetch, 'https://example.test/api', { signal: midAbort.signal }, ctx)
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+
+    // Non-ok response where text() rejects (non-aborted vs aborted)
+    const textFailFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 502,
+      text: () => Promise.reject(new Error('stream broken'))
+    } as unknown as Response);
+    await expect(postJson(textFailFetch, 'https://example.test/api', {}, ctx)).rejects.toMatchObject({
+      code: 'PROVIDER_ERROR',
+      status: 502
+    });
+
+    const textAbortCtrl = new AbortController();
+    const textAbortFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 502,
+      text: () => {
+        textAbortCtrl.abort();
+        return Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      }
+    } as unknown as Response);
+    await expect(
+      postJson(textAbortFetch, 'https://example.test/api', { signal: textAbortCtrl.signal }, ctx)
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+
+    // Ok response where json() rejects with AbortError or non-Error
+    const jsonAbortFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+    } as unknown as Response);
+    await expect(postJson(jsonAbortFetch, 'https://example.test/api', {}, ctx)).rejects.toMatchObject({
+      code: 'NETWORK_ERROR'
+    });
+
+    const jsonNonErrFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.reject('not-an-error')
+    } as unknown as Response);
+    await expect(postJson(jsonNonErrFetch, 'https://example.test/api', {}, ctx)).rejects.toMatchObject({
+      code: 'PROVIDER_ERROR',
+      message: expect.stringContaining('Invalid JSON')
+    });
+  });
+
+  it('covers OpenAI, Gemini, and prompt edge branches', async () => {
+    // OpenAI: array content, empty choices, listModels edge filtering & sorting
+    const oaiEmptyFetch = vi.fn().mockResolvedValue(jsonResponse({}));
+    const oaiEmpty = new OpenAIAIProvider('sk-test-oai', 'gpt-4o-mini', oaiEmptyFetch);
+    expect(
+      (
+        await oaiEmpty.followUpChat({
+          specimenTitle: '',
+          analysisSummary: '',
+          history: [{ id: 'm1', role: 'user', content: '   ', createdAt: '2026-12-27T00:00:00.000Z' }],
+          question: 'What is this?',
+          ageLevel: '10-13'
+        })
+      ).reply
+    ).toBe('');
+
+    const oaiModelsFetch = vi.fn().mockResolvedValue(
+      jsonResponse({
+        data: [
+          { id: 123, created: 10 },
+          { id: 'gpt-b', created: Number.NaN },
+          { id: 'gpt-a', created: 0 },
+          { id: 'gpt-a', created: 5 }
+        ]
+      })
+    );
+    const oaiModels = await new OpenAIAIProvider('sk-test-oai', 'gpt-4o-mini', oaiModelsFetch).listModels();
+    expect(oaiModels.map((m) => m.id)).toEqual(['gpt-a', 'gpt-b']);
+
+    const oaiMissingData = vi.fn().mockResolvedValue(jsonResponse({}));
+    expect(await new OpenAIAIProvider('sk-test-oai', 'gpt-4o-mini', oaiMissingData).listModels()).toEqual(
+      []
+    );
+
+    // Gemini: non-array parts, assistant-first history + consecutive user turns, listModels edge cases
+    const gemFetch = vi.fn().mockResolvedValue(jsonResponse({ candidates: [{ content: { parts: 'bad' } }] }));
+    const gem = new GeminiAIProvider('AIza-test-gem', 'gemini-2.5-flash', gemFetch);
+    const gemRes = await gem.followUpChat({
+      specimenTitle: 'Salt',
+      analysisSummary: 'Cubes',
+      history: [
+        { id: 'm1', role: 'assistant', content: 'ignored leading model turn', createdAt: '2026-12-27T00:00:00.000Z' },
+        { id: 'm2', role: 'user', content: 'first user turn', createdAt: '2026-12-27T00:00:01.000Z' }
+      ],
+      question: 'second user turn',
+      ageLevel: '10-13'
+    });
+    expect(gemRes.reply).toBe('');
+    const gemPayload = JSON.parse(String((gemFetch.mock.calls[0][1] as RequestInit).body));
+    expect(gemPayload.contents).toHaveLength(1);
+    expect(gemPayload.contents[0].parts).toHaveLength(2);
+
+    const gemModelsFetch = vi.fn().mockResolvedValue(
+      jsonResponse({
+        models: [
+          { name: 'models/gemini-2.5-pro', displayName: '', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.5-pro', displayName: 'Dup', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-bad', supportedGenerationMethods: 'not-an-array' },
+          { name: 42, supportedGenerationMethods: ['generateContent'] }
+        ]
+      })
+    );
+    expect(await new GeminiAIProvider('AIza-test-gem', 'gemini-2.5-flash', gemModelsFetch).listModels()).toEqual([
+      { id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' }
+    ]);
+    const gemNoModels = vi.fn().mockResolvedValue(jsonResponse({}));
+    expect(await new GeminiAIProvider('AIza-test-gem', 'gemini-2.5-flash', gemNoModels).listModels()).toEqual(
+      []
+    );
+
+    // Prompts edge cases
+    expect(sanitizePromptField('hello', 0)).toBe('');
+    expect(sanitizePromptField(123 as unknown as string, 10)).toBe('');
+    expect(
+      sanitizeChatHistory([{ id: 'm1', role: 'user', content: '   ', createdAt: '2026-12-27T00:00:00.000Z' }])
+    ).toEqual([]);
+    expect(buildLanguageGuidance('xx' as SupportedLocale)).toBeNull();
+    const emptyCtxPrompt = buildFollowUpSystemPrompt('6-9', '', '');
+    expect(emptyCtxPrompt).toContain('Microscope Specimen');
+    expect(emptyCtxPrompt).toContain('Observed under the microscope.');
   });
 });

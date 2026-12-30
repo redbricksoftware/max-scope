@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { MaxScopeAPI } from '@shared/ipc';
 import { STARTER_QUESTS } from '@shared/starter-quests';
 import { DEFAULT_MODELS, FALLBACK_MODELS, type AppSettingsView, type QuestWithProgress } from '@shared/types';
@@ -52,12 +52,16 @@ function makeQuests(): QuestWithProgress[] {
 
 describe('Renderer i18n and RTL switching', () => {
   let currentSettings: AppSettingsView;
-  let updateSettingsMock: ReturnType<typeof vi.fn>;
+  let updateSettingsMock: Mock<MaxScopeAPI['updateSettings']>;
 
   beforeEach(() => {
     currentSettings = makeSettings();
-    updateSettingsMock = vi.fn().mockImplementation(async (patch: Partial<AppSettingsView>) => {
-      currentSettings = { ...currentSettings, ...patch };
+    updateSettingsMock = vi.fn<MaxScopeAPI['updateSettings']>(async (patch) => {
+      currentSettings = {
+        ...currentSettings,
+        ...patch,
+        models: { ...currentSettings.models, ...patch.models }
+      };
       return currentSettings;
     });
 

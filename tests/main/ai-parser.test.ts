@@ -177,4 +177,53 @@ describe('parseQuestVerifyResponse', () => {
       confidence: 'low'
     });
   });
+
+  it('covers surrounding prose, array/empty/clamped JSON, spoiler scrubbing, and quest fallbacks', () => {
+    expect(parseIdentifyResponse('Sure! {"title":"Salt"} Done', false).title).toBe('Salt');
+    expect(parseIdentifyResponse('oops {not json}', false).title).toBe('Microscope Discovery');
+    expect(parseIdentifyResponse('[1,2,3]', false).title).toBe('Microscope Discovery');
+    expect(parseIdentifyResponse('   ', true).guessFeedback).toContain('Reveal Answer');
+    expect(parseIdentifyResponse('```json\n{"title":"Open"}\n', false).title).toBe('Open');
+
+    const emptyObj = parseIdentifyResponse('{}', false);
+    expect(emptyObj.title).toBe('Microscope Discovery');
+    expect(emptyObj.identification).toBe('Microscope Discovery');
+    expect(emptyObj.confidence).toBe('medium');
+
+    const longAndNoisy = parseIdentifyResponse(
+      JSON.stringify({
+        title: 'A'.repeat(120),
+        identification: 'Ant',
+        confidence: 42,
+        coolFacts: [123, '', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6'],
+        lookCloser: 'not-an-array',
+        guessCorrect: false,
+        guessFeedback: 'Not an Ant, keep looking!'
+      }),
+      true
+    );
+    expect(longAndNoisy.title).toHaveLength(100);
+    expect(longAndNoisy.coolFacts).toEqual(['f1', 'f2', 'f3', 'f4', 'f5']);
+    expect(longAndNoisy.guessFeedback).toBe('Not an Ant, keep looking!');
+
+    const parenLeak = parseIdentifyResponse(
+      JSON.stringify({
+        title: 'Onion Skin',
+        identification: 'Onion Skin (Allium cepa)',
+        confidence: 'high',
+        summary: 'Layered cells.',
+        guessCorrect: false,
+        guessFeedback: 'Close, this looks like Allium cepa!'
+      }),
+      true
+    );
+    expect(parenLeak.guessFeedback).toContain('Reveal Answer');
+
+    expect(parseQuestVerifyResponse('   ').feedback).toContain('clearly verify');
+    expect(parseQuestVerifyResponse('{"matches": true}').feedback).toContain('Great job');
+    expect(parseQuestVerifyResponse('{"matches": false}').feedback).toContain('Keep exploring');
+    expect(parseQuestVerifyResponse('{"matches": true, "confidence": "nope"}').confidence).toBe(
+      'medium'
+    );
+  });
 });

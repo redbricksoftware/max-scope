@@ -5,3 +5,24 @@ packages:
 allowBuilds:
   electron: true
   esbuild: true
+  # Only builds Squirrel.Windows installers; the Windows target is NSIS.
+  electron-winstaller: false
+
+# Security floors for transitive dependencies whose parents still pin vulnerable
+# versions, mostly Expo SDK 52 tooling. Re-check each when upgrading the SDK.
+overrides:
+  '@expo/plist>@xmldom/xmldom': ^0.8.15
+  '@expo/metro-config>postcss': ^8.5.35
+  css-select@^5: ^7.0.0
+  glob@^10: ^15.0.20
+  image-size@^1: ^2.0.3
+  minimatch@^9: ^11.0.31
+  minimatch@^10: ^11.0.31
+  node-forge: ^1.5.0
+  semver@^7: ^7.8.6
+  tar: ^8.2.1
+  uuid@^7: ^11.1.1
+  uuid@^8: ^11.1.1
+
+patchedDependencies:
+  metro@0.81.5: patches/metro@0.81.5.patch

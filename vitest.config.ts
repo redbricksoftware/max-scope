@@ -21,8 +21,24 @@ export default defineConfig({
   },
   test: {
     globals: false,
-    environment: 'node',
-    environmentMatchGlobs: [['tests/renderer/**', 'jsdom']],
-    include: ['tests/**/*.test.{ts,tsx}']
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['tests/**/*.test.{ts,tsx}'],
+          exclude: ['tests/renderer/**']
+        }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'renderer',
+          environment: 'jsdom',
+          include: ['tests/renderer/**/*.test.{ts,tsx}']
+        }
+      }
+    ]
   }
 });

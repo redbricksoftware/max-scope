@@ -611,4 +611,49 @@ describe('useCamera', () => {
     await waitFor(() => expect(replugged.result.current.status).toBe('ready'));
     expect(replugged.result.current.selectedDeviceId).toBe('scope-rotated');
   });
+
+  it('maps getUserMedia errors, denied IPC permission, and missing mediaDevices accurately', async () => {
+    mockDevices = [
+      { deviceId: 'cam-1', kind: 'videoinput', label: 'USB Scope' } as MediaDeviceInfo
+    ];
+
+    const errorCases: Array<[string, string]> = [
+      ['NotAllowedError', 'permission-denied'],
+      ['NotReadableError', 'in-use'],
+      ['NotFoundError', 'no-camera'],
+      ['OverconstrainedError', 'error'],
+      ['UnknownCameraError', 'error']
+    ];
+
+    for (const [errName, expectedStatus] of errorCases) {
+      const err = new Error(`boom-${errName}`);
+      err.name = errName;
+      getUserMediaMock.mockRejectedValueOnce(err);
+
+      const hook = renderHook(() => useCamera());
+      await waitFor(() => expect(hook.result.current.status).toBe(expectedStatus));
+      expect(hook.result.current.errorMessage).toBeTruthy();
+      hook.unmount();
+    }
+
+    // IPC camera permission denial sets permission-denied without calling getUserMedia
+    Object.defineProperty(window, 'maxScope', {
+      value: { requestCameraPermission: vi.fn().mockResolvedValue(false) },
+      configurable: true,
+      writable: true
+    });
+    const deniedHook = renderHook(() => useCamera());
+    await waitFor(() => expect(deniedHook.result.current.status).toBe('permission-denied'));
+    deniedHook.unmount();
+
+    // Missing navigator.mediaDevices reports no-camera
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: undefined,
+      configurable: true
+    });
+    const noApiHook = renderHook(() => useCamera());
+    await waitFor(() => expect(noApiHook.result.current.status).toBe('no-camera'));
+    expect(noApiHook.result.current.errorMessage).toMatch(/unavailable/i);
+    noApiHook.unmount();
+  });
 });

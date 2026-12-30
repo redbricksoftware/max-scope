@@ -24,6 +24,7 @@ function makeSettings(overrides: Partial<AppSettingsView> = {}): AppSettingsView
     workspacePath: 'file:///app/documents/max-scope/',
     workspaceName: 'max-scope',
     ageLevel: '10-13',
+    language: 'en',
     activeProvider: 'anthropic',
     models: { ...DEFAULT_MODELS },
     apiKeys: {

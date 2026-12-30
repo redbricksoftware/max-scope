@@ -13,7 +13,10 @@ import {
   Trash2,
   X
 } from 'lucide-react';
+import { getSpecimenDisplayTitle } from '@max-scope/core/specimen-helpers';
+import { localizeQuestWithProgress, type SupportedLocale } from '@shared/i18n';
 import type { ActiveQuestStepRef, QuestWithProgress, Specimen } from '@shared/types';
+import { useI18n } from '../i18n/I18nContext';
 
 export interface ScienceQuestsViewProps {
   quests: QuestWithProgress[];
@@ -36,11 +39,16 @@ function mediaUrlFor(fileName: string): string {
   return `maxscope-media://file/${encodeURIComponent(fileName)}`;
 }
 
-function getSafeSpecimenLabel(specimen: Specimen): string {
+function getSafeSpecimenLabel(
+  specimen: Specimen,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useI18n>['t']
+): string {
   if (specimen.aiAnalysis && !specimen.aiAnalysis.revealed) {
-    return 'Mystery Specimen';
+    return t('specimen.mystery');
   }
-  return specimen.title.trim() || specimen.aiAnalysis?.title.trim() || 'Specimen';
+  const hasExplicitTitle = Boolean(specimen.title.trim() || specimen.aiAnalysis?.title.trim());
+  return hasExplicitTitle ? getSpecimenDisplayTitle(specimen, locale) : t('specimen.generic');
 }
 
 export function ScienceQuestsView({
@@ -51,6 +59,7 @@ export function ScienceQuestsView({
   onQuestUpdated,
   onOpenSpecimenInNotebook
 }: ScienceQuestsViewProps) {
+  const { locale, t } = useI18n();
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
 
@@ -88,12 +97,17 @@ export function ScienceQuestsView({
     return map;
   }, [specimens]);
 
+  const localizedQuests = useMemo(
+    () => quests.map((quest) => localizeQuestWithProgress(quest, locale)),
+    [quests, locale]
+  );
+
   const stats = useMemo(() => {
     let totalSteps = 0;
     let completedSteps = 0;
     const earnedBadges: Array<{ id: string; emoji: string; label: string }> = [];
 
-    for (const quest of quests) {
+    for (const quest of localizedQuests) {
       totalSteps += quest.steps.length;
       completedSteps += quest.completedStepCount;
       if (quest.isComplete) {
@@ -110,12 +124,12 @@ export function ScienceQuestsView({
     return {
       totalSteps,
       completedSteps,
-      totalPacks: quests.length,
+      totalPacks: localizedQuests.length,
       completedPacks: earnedBadges.length,
       earnedBadges,
       overallPercent
     };
-  }, [quests]);
+  }, [localizedQuests]);
 
   const openCreateModal = () => {
     setEditingQuestId(null);
@@ -155,7 +169,7 @@ export function ScienceQuestsView({
       });
       onQuestUpdated(updated);
     } catch (err) {
-      setViewError(err instanceof Error ? err.message : 'Could not update quest progress.');
+      setViewError(err instanceof Error ? err.message : t('quests.errUpdateProgress'));
     } finally {
       setTogglingKey(null);
     }
@@ -169,7 +183,7 @@ export function ScienceQuestsView({
       setConfirmDeleteId(null);
       await onQuestsChanged();
     } catch (err) {
-      setViewError(err instanceof Error ? err.message : 'Could not delete custom quest.');
+      setViewError(err instanceof Error ? err.message : t('quests.errDelete'));
     } finally {
       setDeletingId(null);
     }
@@ -193,7 +207,7 @@ export function ScienceQuestsView({
     e.preventDefault();
     const title = draftTitle.trim();
     if (!title) {
-      setModalError('Please enter a quest title.');
+      setModalError(t('quests.errTitleRequired'));
       return;
     }
 
@@ -206,7 +220,7 @@ export function ScienceQuestsView({
       .filter((step) => step.prompt.length > 0);
 
     if (validSteps.length === 0) {
-      setModalError('Please add at least one quest step with a prompt.');
+      setModalError(t('quests.errStepRequired'));
       return;
     }
 
@@ -224,7 +238,7 @@ export function ScienceQuestsView({
       await onQuestsChanged();
       setModalOpen(false);
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Could not save custom quest.');
+      setModalError(err instanceof Error ? err.message : t('quests.errSave'));
     } finally {
       setSavingQuest(false);
     }
@@ -240,10 +254,10 @@ export function ScienceQuestsView({
               <Compass className="h-6 w-6" aria-hidden="true" />
             </div>
             <div>
-              <h1 className="text-xl font-bold leading-tight text-slate-900">Science Quests</h1>
-              <p className="text-xs text-slate-500">
-                Guided microscope scavenger hunts. Works 100% offline with manual check-offs!
-              </p>
+              <h1 className="text-xl font-bold leading-tight text-slate-900">
+                {t('quests.title')}
+              </h1>
+              <p className="text-xs text-slate-500">{t('quests.subtitle')}</p>
             </div>
           </div>
 
@@ -253,38 +267,42 @@ export function ScienceQuestsView({
             className="inline-flex items-center gap-1.5 rounded-xl bg-lab-indigo px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-600"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            New Quest
+            {t('quests.newQuest')}
           </button>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-lab-border bg-slate-50 px-3.5 py-2.5">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Steps Found
+              {t('quests.stepsFound')}
             </p>
             <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">
-              {stats.completedSteps} / {stats.totalSteps} steps
+              {t('quests.stepsCount', {
+                completed: stats.completedSteps,
+                total: stats.totalSteps
+              })}
             </p>
           </div>
 
           <div className="rounded-xl border border-lab-border bg-slate-50 px-3.5 py-2.5">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Quest Packs
+              {t('quests.questPacks')}
             </p>
             <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">
-              {stats.completedPacks} / {stats.totalPacks} packs
+              {t('quests.packsCount', {
+                completed: stats.completedPacks,
+                total: stats.totalPacks
+              })}
             </p>
           </div>
 
           <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5">
             <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-amber-800">
               <Award className="h-3.5 w-3.5" aria-hidden="true" />
-              Badges Earned ({stats.earnedBadges.length})
+              {t('quests.badgesEarned', { count: stats.earnedBadges.length })}
             </p>
             {stats.earnedBadges.length === 0 ? (
-              <p className="mt-1 text-xs text-amber-900/75">
-                Complete any pack to earn your first discovery badge!
-              </p>
+              <p className="mt-1 text-xs text-amber-900/75">{t('quests.badgesEmpty')}</p>
             ) : (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {stats.earnedBadges.map((badge) => (
@@ -323,7 +341,7 @@ export function ScienceQuestsView({
 
       {/* Quest Packs */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {quests.map((quest) => {
+        {localizedQuests.map((quest) => {
           const percent =
             quest.steps.length > 0
               ? Math.round((quest.completedStepCount / quest.steps.length) * 100)
@@ -354,7 +372,7 @@ export function ScienceQuestsView({
                               : 'bg-indigo-50 text-lab-indigo'
                           }`}
                         >
-                          {quest.builtIn ? 'Starter Pack' : 'Custom Quest'}
+                          {quest.builtIn ? t('quests.starterPack') : t('quests.customQuest')}
                         </span>
                         {quest.isComplete && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -381,7 +399,7 @@ export function ScienceQuestsView({
                             onClick={() => void handleConfirmDeleteQuest(quest.id)}
                             className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
                           >
-                            Confirm Delete
+                            {t('common.confirmDelete')}
                           </button>
                           <button
                             type="button"
@@ -389,15 +407,15 @@ export function ScienceQuestsView({
                             onClick={() => setConfirmDeleteId(null)}
                             className="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                           >
-                            Cancel
+                            {t('common.cancel')}
                           </button>
                         </div>
                       ) : (
                         <>
                           <button
                             type="button"
-                            aria-label="Edit"
-                            title="Edit quest"
+                            aria-label={t('common.edit')}
+                            title={t('quests.editQuest')}
                             onClick={() => openEditModal(quest)}
                             className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-lab-border bg-white text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
                           >
@@ -405,8 +423,8 @@ export function ScienceQuestsView({
                           </button>
                           <button
                             type="button"
-                            aria-label="Delete"
-                            title="Delete quest"
+                            aria-label={t('common.delete')}
+                            title={t('quests.deleteQuest')}
                             onClick={() => setConfirmDeleteId(quest.id)}
                             className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition hover:bg-rose-50"
                           >
@@ -455,12 +473,12 @@ export function ScienceQuestsView({
                           {isCompleted ? (
                             <CheckCircle2
                               className="h-5 w-5 text-emerald-600"
-                              aria-label="Completed"
+                              aria-label={t('quests.completedAria')}
                             />
                           ) : (
                             <Circle
                               className="h-5 w-5 text-slate-300"
-                              aria-label="Incomplete"
+                              aria-label={t('quests.incompleteAria')}
                             />
                           )}
                         </div>
@@ -477,13 +495,13 @@ export function ScienceQuestsView({
                             {isCompleted && stepProgress?.verifiedByAI && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-lab-teal">
                                 <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
-                                AI Verified
+                                {t('quests.aiVerified')}
                               </span>
                             )}
                           </div>
                           {step.hint && (
                             <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-                              Hint: {step.hint}
+                              {t('quests.hintPrefix', { hint: step.hint })}
                             </p>
                           )}
 
@@ -491,24 +509,24 @@ export function ScienceQuestsView({
                             <button
                               type="button"
                               onClick={() => onOpenSpecimenInNotebook(linkedSpecimen.id)}
-                              className="mt-2 inline-flex items-center gap-2 rounded-lg border border-lab-border bg-white p-1 pr-2.5 text-left transition hover:border-lab-teal/50 hover:bg-teal-50/30"
+                              className="mt-2 inline-flex items-center gap-2 rounded-lg border border-lab-border bg-white p-1 pe-2.5 text-start transition hover:border-lab-teal/50 hover:bg-teal-50/30"
                             >
                               <img
                                 src={mediaUrlFor(
                                   linkedSpecimen.thumbnailFileName || linkedSpecimen.fileName
                                 )}
-                                alt={getSafeSpecimenLabel(linkedSpecimen)}
+                                alt={getSafeSpecimenLabel(linkedSpecimen, locale, t)}
                                 className="h-8 w-8 rounded-md object-cover"
                               />
                               <span className="max-w-[160px] truncate text-xs font-semibold text-slate-700">
-                                {getSafeSpecimenLabel(linkedSpecimen)}
+                                {getSafeSpecimenLabel(linkedSpecimen, locale, t)}
                               </span>
                             </button>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pl-7">
+                      <div className="flex flex-wrap items-center gap-2 ps-7">
                         <button
                           type="button"
                           onClick={() =>
@@ -522,7 +540,7 @@ export function ScienceQuestsView({
                           className="inline-flex items-center gap-1 rounded-lg bg-lab-teal/10 px-2.5 py-1 text-xs font-semibold text-lab-teal transition hover:bg-lab-teal/20"
                         >
                           <Microscope className="h-3.5 w-3.5" aria-hidden="true" />
-                          Start in Live Scope
+                          {t('quests.startInLiveScope')}
                         </button>
 
                         <button
@@ -538,7 +556,7 @@ export function ScienceQuestsView({
                           {isToggling && (
                             <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                           )}
-                          {isCompleted ? 'Undo' : 'Mark Complete'}
+                          {isCompleted ? t('common.undo') : t('quests.markComplete')}
                         </button>
                       </div>
                     </li>
@@ -568,11 +586,11 @@ export function ScienceQuestsView({
           >
             <div className="flex items-center justify-between border-b border-lab-border px-5 py-3.5">
               <h2 id="custom-quest-modal-title" className="text-base font-bold text-slate-900">
-                {editingQuestId ? 'Edit Custom Quest' : 'Create Custom Quest'}
+                {editingQuestId ? t('quests.editModalTitle') : t('quests.createModalTitle')}
               </h2>
               <button
                 type="button"
-                aria-label="Close modal"
+                aria-label={t('quests.closeModal')}
                 onClick={() => setModalOpen(false)}
                 className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
               >
@@ -594,14 +612,14 @@ export function ScienceQuestsView({
                     htmlFor="quest-title-input"
                     className="mb-1 block text-xs font-semibold text-slate-700"
                   >
-                    Quest Title
+                    {t('quests.titleLabel')}
                   </label>
                   <input
                     id="quest-title-input"
                     type="text"
                     value={draftTitle}
                     onChange={(e) => setDraftTitle(e.target.value)}
-                    placeholder="e.g., Rock & Mineral Hunt"
+                    placeholder={t('quests.titlePlaceholder')}
                     className="w-full rounded-lg border border-lab-border bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-indigo/20"
                   />
                 </div>
@@ -611,14 +629,14 @@ export function ScienceQuestsView({
                     htmlFor="quest-description-input"
                     className="mb-1 block text-xs font-semibold text-slate-700"
                   >
-                    Description
+                    {t('quests.descriptionLabel')}
                   </label>
                   <textarea
                     id="quest-description-input"
                     rows={2}
                     value={draftDescription}
                     onChange={(e) => setDraftDescription(e.target.value)}
-                    placeholder="Short overview for students..."
+                    placeholder={t('quests.descriptionPlaceholder')}
                     className="w-full rounded-lg border border-lab-border bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-indigo/20"
                   />
                 </div>
@@ -629,7 +647,7 @@ export function ScienceQuestsView({
                       htmlFor="quest-emoji-input"
                       className="mb-1 block text-xs font-semibold text-slate-700"
                     >
-                      Badge Emoji
+                      {t('quests.badgeEmojiLabel')}
                     </label>
                     <input
                       id="quest-emoji-input"
@@ -661,14 +679,14 @@ export function ScienceQuestsView({
                       htmlFor="quest-badge-label-input"
                       className="mb-1 block text-xs font-semibold text-slate-700"
                     >
-                      Badge Label
+                      {t('quests.badgeLabelLabel')}
                     </label>
                     <input
                       id="quest-badge-label-input"
                       type="text"
                       value={draftBadgeLabel}
                       onChange={(e) => setDraftBadgeLabel(e.target.value)}
-                      placeholder="e.g., Rock Ranger"
+                      placeholder={t('quests.badgeLabelPlaceholder')}
                       className="w-full rounded-lg border border-lab-border bg-slate-50 px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-indigo/20"
                     />
                   </div>
@@ -678,7 +696,7 @@ export function ScienceQuestsView({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
-                      Quest Steps
+                      {t('quests.stepsHeading')}
                     </h3>
                     <button
                       type="button"
@@ -686,7 +704,7 @@ export function ScienceQuestsView({
                       className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-200"
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      Add Step
+                      {t('quests.addStep')}
                     </button>
                   </div>
 
@@ -696,15 +714,17 @@ export function ScienceQuestsView({
                       className="rounded-xl border border-lab-border bg-slate-50 p-3"
                     >
                       <div className="mb-2 flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-700">Step {index + 1}</span>
+                        <span className="text-xs font-bold text-slate-700">
+                          {t('quests.stepNumber', { number: index + 1 })}
+                        </span>
                         {draftSteps.length > 1 && (
                           <button
                             type="button"
-                            aria-label={`Remove step ${index + 1}`}
+                            aria-label={t('quests.removeStepAria', { number: index + 1 })}
                             onClick={() => handleRemoveStep(index)}
                             className="text-xs font-semibold text-rose-600 hover:underline"
                           >
-                            Remove
+                            {t('common.remove')}
                           </button>
                         )}
                       </div>
@@ -715,14 +735,14 @@ export function ScienceQuestsView({
                             htmlFor={`step-${index + 1}-prompt`}
                             className="sr-only"
                           >
-                            Step {index + 1} Prompt
+                            {t('quests.stepPromptAria', { number: index + 1 })}
                           </label>
                           <input
                             id={`step-${index + 1}-prompt`}
                             type="text"
                             value={step.prompt}
                             onChange={(e) => handleStepChange(index, 'prompt', e.target.value)}
-                            placeholder="What should the explorer find?"
+                            placeholder={t('quests.stepPromptPlaceholder')}
                             className="w-full rounded-lg border border-lab-border bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:outline-none focus:ring-2 focus:ring-lab-indigo/20"
                           />
                         </div>
@@ -732,14 +752,14 @@ export function ScienceQuestsView({
                             htmlFor={`step-${index + 1}-hint`}
                             className="sr-only"
                           >
-                            Step {index + 1} Hint
+                            {t('quests.stepHintAria', { number: index + 1 })}
                           </label>
                           <input
                             id={`step-${index + 1}-hint`}
                             type="text"
                             value={step.hint}
                             onChange={(e) => handleStepChange(index, 'hint', e.target.value)}
-                            placeholder="Optional hint (e.g., lighting or focus tip)"
+                            placeholder={t('quests.stepHintPlaceholder')}
                             className="w-full rounded-lg border border-lab-border bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:outline-none focus:ring-2 focus:ring-lab-indigo/20"
                           />
                         </div>
@@ -755,7 +775,7 @@ export function ScienceQuestsView({
                   onClick={() => setModalOpen(false)}
                   className="rounded-lg border border-lab-border bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -763,7 +783,7 @@ export function ScienceQuestsView({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-lab-indigo px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-600 disabled:opacity-60"
                 >
                   {savingQuest && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                  Save Quest
+                  {t('quests.saveQuest')}
                 </button>
               </div>
             </form>

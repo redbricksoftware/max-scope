@@ -6,6 +6,7 @@ import { GeminiAIProvider } from '@main/ai/gemini';
 import { OpenAIAIProvider } from '@main/ai/openai';
 import { createAIProvider } from '@main/ai/factory';
 import {
+  buildFollowUpUserPrompt,
   buildIdentifyUserPrompt,
   buildQuestVerifyPrompt,
   buildSystemPrompt
@@ -165,7 +166,7 @@ describe('AnthropicAIProvider', () => {
           data: SAMPLE_IMAGE
         }
       },
-      { type: 'text', text: 'Why is it a cube?' }
+      { type: 'text', text: buildFollowUpUserPrompt('Why is it a cube?') }
     ]);
 
     const verify = await provider.verifyQuestStep({
@@ -205,7 +206,7 @@ describe('AnthropicAIProvider', () => {
     expect(payload.messages).toEqual([
       { role: 'user', content: 'First question\n\nSecond thought' },
       { role: 'assistant', content: 'Part A\n\nPart B' },
-      { role: 'user', content: 'Follow up?' }
+      { role: 'user', content: buildFollowUpUserPrompt('Follow up?') }
     ]);
   });
 });
@@ -274,7 +275,7 @@ describe('GeminiAIProvider', () => {
     const chatPayload = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
     expect(chatPayload.contents[0].role).toBe('user');
     expect(chatPayload.contents).toEqual([
-      { role: 'user', parts: [{ text: 'Why flat faces?' }] }
+      { role: 'user', parts: [{ text: buildFollowUpUserPrompt('Why flat faces?') }] }
     ]);
     expect(chatPayload.generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(2048);
 
@@ -320,7 +321,7 @@ describe('GeminiAIProvider', () => {
     expect(payload.contents).toEqual([
       { role: 'user', parts: [{ text: 'First' }, { text: 'Second' }] },
       { role: 'model', parts: [{ text: 'Reply A' }, { text: 'Reply B' }] },
-      { role: 'user', parts: [{ text: 'Follow up?' }] }
+      { role: 'user', parts: [{ text: buildFollowUpUserPrompt('Follow up?') }] }
     ]);
   });
 });
@@ -722,5 +723,84 @@ describe('listModels', () => {
       { id: 'o4-mini', label: 'o4-mini' },
       { id: 'gpt-4o-mini', label: 'gpt-4o-mini' }
     ]);
+  });
+
+  it('handles image attachments in OpenAI/Gemini followUpChat and array content extraction in OpenAI', async () => {
+    const openAIFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: [
+                  { type: 'text', text: 'First part.' },
+                  { type: 'text', text: 'Second part.' }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const openai = new OpenAIAIProvider('sk-openai-key', 'gpt-4o-mini', openAIFetch);
+    const oaiReply = await openai.followUpChat({
+      specimenTitle: 'Salt',
+      analysisSummary: 'Cubic crystal',
+      history: [],
+      question: 'Look at this corner?',
+      ageLevel: '10-13',
+      imageBase64: 'YWJj',
+      mimeType: 'image/jpeg'
+    });
+    expect(oaiReply.reply).toBe('First part.\nSecond part.');
+    const oaiBody = JSON.parse(String((openAIFetch.mock.calls[0][1] as RequestInit).body));
+    expect(oaiBody.messages[1].content[0].type).toBe('image_url');
+
+    const geminiFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Nice close-up!' }] } }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const gemini = new GeminiAIProvider('AIza-test-key', 'gemini-2.5-flash', geminiFetch);
+    const gemReply = await gemini.followUpChat({
+      specimenTitle: 'Salt',
+      analysisSummary: 'Cubic crystal',
+      history: [],
+      question: 'Zoomed view?',
+      ageLevel: '10-13',
+      imageBase64: 'YWJj',
+      mimeType: 'image/jpeg'
+    });
+    expect(gemReply.reply).toBe('Nice close-up!');
+    const gemBody = JSON.parse(String((geminiFetch.mock.calls[0][1] as RequestInit).body));
+    expect(gemBody.contents[0].parts[0].inlineData.data).toBe('YWJj');
+  });
+
+  it('maps invalid JSON response, ECONNREFUSED network error, and aborted signals cleanly', async () => {
+    const badJsonFetch = vi.fn().mockResolvedValue(
+      new Response('not-json', { status: 200, headers: { 'Content-Type': 'application/json' } })
+    );
+    const openaiBad = new OpenAIAIProvider('sk-secret-bad', 'gpt-4o-mini', badJsonFetch);
+    await expect(openaiBad.listModels()).rejects.toMatchObject({
+      code: 'PROVIDER_ERROR'
+    });
+
+    const netErr = Object.assign(new Error('socket hang up'), { code: 'ECONNREFUSED' });
+    const netFetch = vi.fn().mockRejectedValue(netErr);
+    const openaiNet = new OpenAIAIProvider('sk-secret-net', 'gpt-4o-mini', netFetch);
+    await expect(openaiNet.listModels()).rejects.toMatchObject({
+      code: 'NETWORK_ERROR'
+    });
+
+    const abortErr = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    const abortFetch = vi.fn().mockRejectedValue(abortErr);
+    const openaiAbort = new OpenAIAIProvider('sk-secret-abort', 'gpt-4o-mini', abortFetch);
+    await expect(openaiAbort.listModels()).rejects.toMatchObject({
+      code: 'NETWORK_ERROR'
+    });
   });
 });

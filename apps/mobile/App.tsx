@@ -12,13 +12,17 @@ import {
 import * as FileSystem from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import type {
-  ActiveQuestStepRef,
-  AppSettingsView,
-  QuestWithProgress,
-  Specimen
+import {
+  detectDeviceLocale,
+  getLocaleInfo,
+  t as translateKey,
+  type ActiveQuestStepRef,
+  type AppSettingsView,
+  type QuestWithProgress,
+  type Specimen
 } from '@max-scope/core';
 import { BookOpen, Compass, Microscope, Settings } from 'lucide-react-native';
+import { I18nProvider, useI18n } from './src/i18n/I18nContext';
 import {
   createExpoCameraAdapter,
   createFilePreferencesAdapter
@@ -41,11 +45,14 @@ import { theme } from './src/theme';
 
 type AppTab = 'live' | 'notebook' | 'quests' | 'settings';
 
-const NAV_TABS: ReadonlyArray<{ id: AppTab; label: string }> = [
-  { id: 'live', label: 'Live Scope' },
-  { id: 'notebook', label: 'Notebook' },
-  { id: 'quests', label: 'Quests' },
-  { id: 'settings', label: 'Settings' }
+const NAV_TABS: ReadonlyArray<{
+  id: AppTab;
+  labelKey: 'nav.live' | 'nav.notebookShort' | 'nav.questsShort' | 'nav.settings';
+}> = [
+  { id: 'live', labelKey: 'nav.live' },
+  { id: 'notebook', labelKey: 'nav.notebookShort' },
+  { id: 'quests', labelKey: 'nav.questsShort' },
+  { id: 'settings', labelKey: 'nav.settings' }
 ];
 
 function detectPlatformInfo(): PlatformInfo {
@@ -99,7 +106,12 @@ function upsertQuest(list: QuestWithProgress[], incoming: QuestWithProgress): Qu
   return next;
 }
 
-function AppShell() {
+function AppShell({
+  onLocaleChange
+}: {
+  onLocaleChange: (locale: AppSettingsView['language']) => void;
+}) {
+  const { locale, isRTL, t } = useI18n();
   const insets = useSafeAreaInsets();
   const platform = useMemo(() => detectPlatformInfo(), []);
 
@@ -113,7 +125,9 @@ function AppShell() {
       fsAdapter,
       secureStoreAdapter,
       cryptoAdapter,
-      rootDir
+      rootDir,
+      Date.now,
+      detectDeviceLocale()
     );
     const cameraManager = new CameraSourceManager({
       adapter: createExpoCameraAdapter(),
@@ -160,19 +174,23 @@ function AppShell() {
         return;
       }
       setSettings(loadedSettings);
+      cameraManager.setLocale(loadedSettings.language);
+      onLocaleChange(loadedSettings.language);
       setSpecimens(loadedSpecimens);
       setQuests(loadedQuests);
       setPinUnlocked(configStore.isPinUnlocked());
     } catch (err) {
       if (mountedRef.current) {
-        setInitError(formatSettingsError(err, 'Could not initialize Max-Scope storage.'));
+        setInitError(
+          formatSettingsError(err, translateKey(locale, 'app.storageInitError'))
+        );
       }
     } finally {
       if (mountedRef.current) {
         setLoading(false);
       }
     }
-  }, [configStore, storage]);
+  }, [cameraManager, configStore, storage, onLocaleChange, locale]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -319,29 +337,46 @@ function AppShell() {
     [configStore]
   );
 
+  const handleSettingsUpdated = useCallback(
+    (next: AppSettingsView) => {
+      setSettings(next);
+      onLocaleChange(next.language);
+      cameraManager.setLocale(next.language);
+    },
+    [cameraManager, onLocaleChange]
+  );
+
   if (loading) {
     return (
-      <SafeAreaView style={styles.centerContainer} edges={['top', 'bottom', 'left', 'right']}>
+      <SafeAreaView
+        style={[styles.centerContainer, { direction: isRTL ? 'rtl' : 'ltr' }]}
+        edges={['top', 'bottom', 'left', 'right']}
+      >
         <StatusBar style="dark" />
         <ActivityIndicator size="large" color={theme.colors.teal} />
-        <Text style={styles.loadingText}>Opening Max-Scope...</Text>
+        <Text style={styles.loadingText}>{t('app.openingMobile')}</Text>
       </SafeAreaView>
     );
   }
 
   if (initError || !settings) {
     return (
-      <SafeAreaView style={styles.centerContainer} edges={['top', 'bottom', 'left', 'right']}>
+      <SafeAreaView
+        style={[styles.centerContainer, { direction: isRTL ? 'rtl' : 'ltr' }]}
+        edges={['top', 'bottom', 'left', 'right']}
+      >
         <StatusBar style="dark" />
         <View style={styles.errorCard}>
-          <Text style={styles.errorTitle}>Could not start Max-Scope</Text>
-          <Text style={styles.errorBody}>{initError ?? 'Settings failed to load.'}</Text>
+          <Text style={styles.errorTitle}>{t('app.loadErrorTitleMobile')}</Text>
+          <Text style={styles.errorBody}>
+            {initError ?? t('app.loadErrorFallbackMobile')}
+          </Text>
           <TouchableOpacity
             style={styles.retryButton}
             onPress={() => void bootstrap()}
             accessibilityRole="button"
           >
-            <Text style={styles.retryButtonText}>Try Again</Text>
+            <Text style={styles.retryButtonText}>{t('common.retry')}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -349,7 +384,10 @@ function AppShell() {
   }
 
   return (
-    <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      style={[styles.root, { direction: isRTL ? 'rtl' : 'ltr' }]}
+      edges={['top', 'left', 'right']}
+    >
       <StatusBar style="dark" />
 
       <View style={styles.screenContainer}>
@@ -405,7 +443,7 @@ function AppShell() {
             specimens={specimens}
             isPinUnlocked={pinUnlocked}
             onPinUnlockedChanged={handlePinUnlockedChanged}
-            onSettingsUpdated={setSettings}
+            onSettingsUpdated={handleSettingsUpdated}
             onRequestLeaveSettings={handleLeaveSettings}
           />
         )}
@@ -419,8 +457,9 @@ function AppShell() {
         ]}
         accessibilityRole="tablist"
       >
-        {NAV_TABS.map(({ id, label }) => {
+        {NAV_TABS.map(({ id, labelKey }) => {
           const active = activeTab === id;
+          const label = t(labelKey);
           const iconColor = active ? theme.colors.teal : theme.colors.textMuted;
           return (
             <TouchableOpacity
@@ -453,9 +492,14 @@ function AppShell() {
 }
 
 export default function App() {
+  const [locale, setLocale] = useState<AppSettingsView['language']>(() =>
+    getLocaleInfo(detectDeviceLocale()).code
+  );
   return (
     <SafeAreaProvider>
-      <AppShell />
+      <I18nProvider locale={locale}>
+        <AppShell onLocaleChange={setLocale} />
+      </I18nProvider>
     </SafeAreaProvider>
   );
 }

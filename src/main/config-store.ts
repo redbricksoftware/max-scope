@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
 import { PinRequiredError } from '@shared/errors';
+import { DEFAULT_LOCALE, isSupportedLocale, type SupportedLocale } from '@shared/i18n';
 import {
   DEFAULT_MODELS,
   type AgeLevel,
@@ -17,6 +18,8 @@ const PIN_REGEX = /^\d{4}$/;
 const PIN_SALT_BYTES = 16;
 const PIN_KEY_LEN = 64;
 const MIN_KEY_LENGTH_FOR_LAST4 = 8;
+const MAX_PIN_ATTEMPTS = 5;
+const PIN_LOCKOUT_MS = 30_000;
 
 const VALID_AGE_LEVELS = new Set<AgeLevel>(['6-9', '10-13', '14+']);
 const VALID_PROVIDERS: readonly BYOKProviderKind[] = ['anthropic', 'gemini', 'openai'];
@@ -54,6 +57,7 @@ interface PersistedConfig {
   version: number;
   workspacePath: string;
   ageLevel: AgeLevel;
+  language: SupportedLocale;
   activeProvider: BYOKProviderKind;
   models: Record<BYOKProviderKind, string>;
   encryptedKeys: Partial<Record<BYOKProviderKind, StoredEncryptedKey>>;
@@ -156,6 +160,12 @@ function assertAgeLevel(level: AgeLevel): void {
   }
 }
 
+function assertLanguage(language: SupportedLocale): void {
+  if (!isSupportedLocale(language)) {
+    throw new Error(`Unsupported language: ${String(language)}`);
+  }
+}
+
 function hashPinWithSalt(pin: string, salt: Buffer): Buffer {
   return scryptSync(pin, salt, PIN_KEY_LEN);
 }
@@ -186,17 +196,48 @@ export class ConfigStore {
   private readonly defaultWorkspaceDir: string;
   private readonly cipher: SecretCipher;
   private readonly configFilePath: string;
+  private readonly now: () => number;
+  private readonly defaultLanguage: SupportedLocale;
   private writeQueue: Promise<void> = Promise.resolve();
+  private failedPinAttempts = 0;
+  private pinLockedUntil = 0;
 
   constructor(
     userDataDir: string,
     defaultWorkspaceDir: string,
-    cipher: SecretCipher = new ElectronSafeStorageCipher()
+    cipher: SecretCipher = new ElectronSafeStorageCipher(),
+    now: () => number = Date.now,
+    defaultLanguage: SupportedLocale = DEFAULT_LOCALE
   ) {
     this.userDataDir = userDataDir;
     this.defaultWorkspaceDir = defaultWorkspaceDir;
     this.cipher = cipher;
     this.configFilePath = join(userDataDir, CONFIG_FILE_NAME);
+    this.now = now;
+    this.defaultLanguage = isSupportedLocale(defaultLanguage) ? defaultLanguage : DEFAULT_LOCALE;
+  }
+
+  private assertNotPinLockedOut(): void {
+    const remainingMs = this.pinLockedUntil - this.now();
+    if (remainingMs > 0) {
+      const waitSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
+      throw new PinRequiredError(
+        `Too many incorrect PIN attempts. Please wait ${waitSeconds}s and try again.`
+      );
+    }
+  }
+
+  private recordFailedPinAttempt(): void {
+    this.failedPinAttempts += 1;
+    if (this.failedPinAttempts >= MAX_PIN_ATTEMPTS) {
+      this.pinLockedUntil = this.now() + PIN_LOCKOUT_MS;
+      this.failedPinAttempts = 0;
+    }
+  }
+
+  private resetPinLockout(): void {
+    this.failedPinAttempts = 0;
+    this.pinLockedUntil = 0;
   }
 
   /** Returns sanitized settings safe to send to the renderer (never raw keys or PIN hashes). */
@@ -210,6 +251,14 @@ export class ConfigStore {
     assertAgeLevel(level);
     return this.updateConfig((config) => {
       config.ageLevel = level;
+    });
+  }
+
+  /** Updates the active display & AI language. */
+  async setLanguage(language: SupportedLocale): Promise<AppSettingsView> {
+    assertLanguage(language);
+    return this.updateConfig((config) => {
+      config.language = language;
     });
   }
 
@@ -299,16 +348,27 @@ export class ConfigStore {
         salt: salt.toString('hex'),
         hash: hash.toString('hex')
       };
+      this.resetPinLockout();
     });
   }
 
   /** Verifies a 4-digit PIN against the stored salted scrypt hash. */
   async verifyPin(pin: string): Promise<boolean> {
+    this.assertNotPinLockedOut();
     if (!PIN_REGEX.test(pin)) {
       return false;
     }
     const config = await this.readConfig();
-    return verifyStoredPin(pin, config.pin);
+    if (!config.pin) {
+      return false;
+    }
+    const matched = verifyStoredPin(pin, config.pin);
+    if (matched) {
+      this.resetPinLockout();
+    } else {
+      this.recordFailedPinAttempt();
+    }
+    return matched;
   }
 
   /** Disables the PIN lock after verifying `currentPin`; throws `PinRequiredError` on mismatch. */
@@ -317,10 +377,13 @@ export class ConfigStore {
       if (!config.pin) {
         return false;
       }
+      this.assertNotPinLockedOut();
       if (!verifyStoredPin(currentPin, config.pin)) {
+        this.recordFailedPinAttempt();
         throw new PinRequiredError('Incorrect Parent/Teacher PIN.');
       }
       delete config.pin;
+      this.resetPinLockout();
       return true;
     });
   }
@@ -333,6 +396,7 @@ export class ConfigStore {
     await this.updateConfig((config) => {
       delete config.pin;
       config.encryptedKeys = {};
+      this.resetPinLockout();
     });
   }
 
@@ -347,6 +411,7 @@ export class ConfigStore {
       version: CONFIG_VERSION,
       workspacePath: this.defaultWorkspaceDir,
       ageLevel: '10-13',
+      language: this.defaultLanguage,
       activeProvider: VALID_PROVIDERS[0],
       models: { ...DEFAULT_MODELS },
       encryptedKeys: {}
@@ -368,6 +433,8 @@ export class ConfigStore {
       typeof raw.ageLevel === 'string' && VALID_AGE_LEVELS.has(raw.ageLevel as AgeLevel)
         ? (raw.ageLevel as AgeLevel)
         : defaults.ageLevel;
+
+    const language = isSupportedLocale(raw.language) ? raw.language : defaults.language;
 
     const activeProvider = isProviderKind(raw.activeProvider)
       ? raw.activeProvider
@@ -412,6 +479,7 @@ export class ConfigStore {
       version: CONFIG_VERSION,
       workspacePath,
       ageLevel,
+      language,
       activeProvider,
       models,
       encryptedKeys,
@@ -488,6 +556,7 @@ export class ConfigStore {
       workspacePath: config.workspacePath,
       workspaceName: basename(config.workspacePath) || config.workspacePath,
       ageLevel: config.ageLevel,
+      language: config.language,
       activeProvider: config.activeProvider,
       models: { ...config.models },
       apiKeys,

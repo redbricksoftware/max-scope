@@ -210,6 +210,7 @@ describe('DiscoveryCard', () => {
         imageBase64: 'ZmFrZQ==',
         mimeType: 'image/jpeg',
         ageLevel: '10-13',
+        locale: 'en',
         userGuess: 'sugar',
         revealImmediately: false
       });
@@ -224,6 +225,7 @@ describe('DiscoveryCard', () => {
         imageBase64: 'ZmFrZQ==',
         mimeType: 'image/jpeg',
         ageLevel: '10-13',
+        locale: 'en',
         revealImmediately: true
       });
     });
@@ -367,7 +369,8 @@ describe('DiscoveryCard', () => {
         mimeType: 'image/jpeg',
         questId: 'kitchen-lab',
         stepId: 'salt-cube',
-        ageLevel: '10-13'
+        ageLevel: '10-13',
+        locale: 'en'
       });
     });
     expect(await screen.findByText(/textbook salt crystals/i)).toBeInTheDocument();
@@ -382,7 +385,8 @@ describe('DiscoveryCard', () => {
       expect(mocks.followUpChat).toHaveBeenCalledWith({
         specimenId: 'spec-1',
         question: 'Can I grow a bigger cube?',
-        ageLevel: '10-13'
+        ageLevel: '10-13',
+        locale: 'en'
       });
     });
     expect(onSpecimenUpdated).toHaveBeenCalledWith(updatedAfterChat);
@@ -412,5 +416,69 @@ describe('DiscoveryCard', () => {
     expect(screen.getByText(/looks a little blurry/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/ask a follow-up question/i)).toBeDisabled();
     expect(screen.getByRole('button', { name: /open settings/i })).toBeInTheDocument();
+  });
+
+  it('shows video-only notice, supports optional guess toggle, internal Re-explain, and surfaces errors cleanly', async () => {
+    const videoSpecimen = makeSpecimen({ type: 'video', fileName: 'clip.webm' });
+    const { rerender } = render(
+      <DiscoveryCard
+        specimen={videoSpecimen}
+        activeQuestStep={null}
+        ageLevel="10-13"
+        hasApiKey={true}
+        onOpenSettings={vi.fn()}
+        onSpecimenUpdated={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/AI Discovery works on photo captures/i)).toBeInTheDocument();
+
+    // Unanalyzed photo with API key: toggle optional guess form and surface error
+    const photo = makeSpecimen();
+    mocks.identifySpecimen.mockRejectedValueOnce(new Error('Rate limit reached'));
+    rerender(
+      <DiscoveryCard
+        specimen={photo}
+        activeQuestStep={null}
+        ageLevel="10-13"
+        hasApiKey={true}
+        onOpenSettings={vi.fn()}
+        onSpecimenUpdated={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Want to guess first/i }));
+    expect(screen.getByText(/What do you think this is/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Skip & Identify/i }));
+    expect(await screen.findByText(/Rate limit reached/i)).toBeInTheDocument();
+
+    // Internal Re-explain (without onReExplain prop) highlights age mismatch and calls identifySpecimen
+    const revealed = makeSpecimen({
+      title: 'Salt Cube',
+      aiAnalysis: makeAnalysis({ ageLevel: '6-9', revealed: true })
+    });
+    mocks.identifySpecimen.mockResolvedValueOnce(revealed);
+    const onSpecimenUpdated = vi.fn();
+    rerender(
+      <DiscoveryCard
+        specimen={revealed}
+        activeQuestStep={null}
+        ageLevel="14+"
+        hasApiKey={true}
+        onOpenSettings={vi.fn()}
+        onSpecimenUpdated={onSpecimenUpdated}
+      />
+    );
+    const reExplainBtn = screen.getByRole('button', { name: /Re-explain for 14\+/i });
+    expect(reExplainBtn.className).toContain('bg-lab-indigo');
+    fireEvent.click(reExplainBtn);
+    await waitFor(() => {
+      expect(mocks.identifySpecimen).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          specimenId: 'spec-1',
+          ageLevel: '14+',
+          revealImmediately: true
+        })
+      );
+      expect(onSpecimenUpdated).toHaveBeenCalledWith(revealed);
+    });
   });
 });

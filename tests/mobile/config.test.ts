@@ -130,7 +130,7 @@ describe('apps/mobile Expo configuration and branding', () => {
 
     expect(existsSync(resolve(MOBILE_DIR, 'babel.config.js'))).toBe(true);
     const appTsx = readFileSync(resolve(MOBILE_DIR, 'App.tsx'), 'utf8');
-    expect(appTsx).toContain('Max-Scope');
+    expect(appTsx).toMatch(/Max-Scope|app\.openingMobile/);
   });
 
   it('resolves all app.json asset paths and includes native UsbMicroscope podspec and gradle files', () => {

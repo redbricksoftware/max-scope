@@ -125,6 +125,7 @@ describe('MobileConfigStore', () => {
     const view = await store.getSettingsView();
     expect(view.activeProvider).toBe('anthropic');
     expect(view.ageLevel).toBe('10-13');
+    expect(view.language).toBe('en');
     expect(view.models).toEqual(DEFAULT_MODELS);
     expect(view.apiKeys).toEqual({
       anthropic: { configured: false },
@@ -133,6 +134,34 @@ describe('MobileConfigStore', () => {
     });
     expect(view.pinEnabled).toBe(false);
     expect(view.safeStorageAvailable).toBe(true);
+  });
+
+  it('persists language changes, supports defaultLanguage, and rejects unsupported locales', async () => {
+    const fs = new InMemoryFileSystem();
+    const secureStore = new InMemorySecureStore();
+    const store = new MobileConfigStore(
+      fs,
+      secureStore,
+      createNodeCryptoAdapter(),
+      ROOT,
+      Date.now,
+      'fr'
+    );
+    expect((await store.getSettingsView()).language).toBe('fr');
+
+    await store.setLanguage('ur');
+    expect((await store.getSettingsView()).language).toBe('ur');
+
+    const updated = await store.updateSettings({ language: 'zh' });
+    expect(updated.language).toBe('zh');
+
+    const reloaded = new MobileConfigStore(fs, secureStore, createNodeCryptoAdapter(), ROOT);
+    expect((await reloaded.getSettingsView()).language).toBe('zh');
+
+    await expect(store.setLanguage('invalid' as never)).rejects.toThrow('Unsupported language');
+    await expect(store.updateSettings({ language: 'invalid' as never })).rejects.toThrow(
+      'Unsupported language'
+    );
   });
 
   it('stores API keys exclusively in SecureStore and exposes last4 only for keys >= 8 chars', async () => {
@@ -320,5 +349,44 @@ describe('MobileConfigStore', () => {
     const view = await store.getSettingsView();
     expect(view.apiKeys.openai.configured).toBe(true);
     expect(view.apiKeys.openai.last4).toBe('1234');
+  });
+
+  it('throttles PIN verification after 5 consecutive failures and resets after cooldown', async () => {
+    let clock = 500_000;
+    const fs = new InMemoryFileSystem();
+    const secureStore = new InMemorySecureStore();
+    const store = new MobileConfigStore(
+      fs,
+      secureStore,
+      createNodeCryptoAdapter(),
+      ROOT,
+      () => clock
+    );
+
+    await store.setPin('4321');
+    for (let i = 0; i < 5; i += 1) {
+      expect(await store.verifyPin('0000')).toBe(false);
+    }
+
+    await expect(store.verifyPin('4321')).rejects.toBeInstanceOf(PinRequiredError);
+    clock += 30_001;
+    expect(await store.verifyPin('4321')).toBe(true);
+  });
+
+  it('rejects empty rootDir, invalid patch fields, and restores fallback on corrupt config.json', async () => {
+    const fs = new InMemoryFileSystem();
+    const secureStore = new InMemorySecureStore();
+    expect(() => new MobileConfigStore(fs, secureStore, createNodeCryptoAdapter(), '  ')).toThrow();
+
+    const store = new MobileConfigStore(fs, secureStore, createNodeCryptoAdapter(), ROOT);
+    await expect(store.updateSettings({ ageLevel: 'bad' as never })).rejects.toThrow();
+    await expect(store.updateSettings({ activeProvider: 'bad' as never })).rejects.toThrow();
+    await expect(store.updateSettings({ workspacePath: '  ' })).rejects.toThrow();
+    await expect(store.saveApiKey('openai', '   ')).rejects.toThrow();
+
+    await fs.writeText(CONFIG_URI, '{corrupt json');
+    const view = await store.getSettingsView();
+    expect(view.activeProvider).toBe('anthropic');
+    expect(view.ageLevel).toBe('10-13');
   });
 });

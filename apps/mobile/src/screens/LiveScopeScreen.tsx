@@ -69,6 +69,7 @@ import {
   DiscoveryBottomSheet,
   type QuestCheckResult
 } from '../components/DiscoveryBottomSheet';
+import { useI18n } from '../i18n/I18nContext';
 import { base64ToBytes, generateUuid } from '../storage/adapters';
 import type { MobileConfigStore } from '../storage/mobile-config-store';
 import type { MobileStorageProvider } from '../storage/mobile-storage';
@@ -224,6 +225,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
     },
     ref
   ) {
+    const { locale, isRTL, t } = useI18n();
     const platform = useMemo(() => platformProp ?? detectPlatformInfo(), [platformProp]);
     const [cameraPermission, requestCameraPermission] = useCameraPermissions();
     const [microphonePermission, requestMicrophonePermission] = useMicrophonePermissions();
@@ -357,7 +359,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
     }, [clearRecordingTimer, setRecordingActive]);
 
     const confirmLeaveIfRecording = useCallback((): Promise<boolean> => {
-      const decision = evaluateRecordingTabSwitch(isRecordingRef.current);
+      const decision = evaluateRecordingTabSwitch(isRecordingRef.current, locale);
       if (decision.canSwitchImmediately) {
         return Promise.resolve(true);
       }
@@ -378,7 +380,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           }
         ]);
       });
-    }, [stopRecordingAndDiscard]);
+    }, [locale, stopRecordingAndDiscard]);
 
     useImperativeHandle(
       ref,
@@ -395,7 +397,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         setSourceState(next);
       });
       void sourceManager.refreshSources().catch((err) => {
-        setStatusBanner(formatErrorMessage(err, 'Could not detect camera sources.'));
+        setStatusBanner(formatErrorMessage(err, t('live.sourceNoneDetected')));
       });
       return () => {
         unsubscribe();
@@ -549,27 +551,35 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               imageBase64,
               mimeType: specimen.mimeType,
               ageLevel: settings.ageLevel,
+              locale: settings.language,
               ...(options.userGuess ? { userGuess: options.userGuess } : {})
             });
 
+            const revealed =
+              options.revealImmediately || !options.userGuess || Boolean(response.guessCorrect);
             const aiAnalysis = buildAIAnalysisFromResponse({
               provider: settings.activeProvider,
               model,
               ageLevel: settings.ageLevel,
               response,
               userGuess: options.userGuess,
-              revealed: options.revealImmediately
+              revealed,
+              language: settings.language
             });
 
+            const fresh = await storage.getSpecimen(targetSpecimenId);
+            if (!fresh) {
+              return null;
+            }
             const nextTitle =
-              options.revealImmediately && !specimen.title.trim() ? aiAnalysis.title : undefined;
+              revealed && !fresh.title.trim() ? aiAnalysis.title : undefined;
             return storage.updateSpecimen(targetSpecimenId, {
               aiAnalysis,
               ...(nextTitle ? { title: nextTitle } : {})
             });
           });
 
-          if (outcome.started) {
+          if (outcome.started && outcome.value) {
             if (sheetSpecimenIdRef.current === targetSpecimenId) {
               setSheetSpecimen(outcome.value);
             }
@@ -577,7 +587,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           }
         } catch (err) {
           if (sheetSpecimenIdRef.current === targetSpecimenId) {
-            setSheetError(formatErrorMessage(err, 'Could not identify this specimen right now.'));
+            setSheetError(formatErrorMessage(err, t('discovery.identifyFailed')));
           }
         } finally {
           setIdentifyingById((prev) => removeSpecimenFlag(prev, targetSpecimenId));
@@ -649,7 +659,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         }
         const normalized = normalizeImportedPhoto(result.assets[0]);
         if (!normalized) {
-          setStatusBanner('Could not read that photo. Please choose another image.');
+          setStatusBanner(t('live.importFailed'));
           return;
         }
         const base64 = normalized.base64 ?? (await readUriAsBase64(normalized.uri));
@@ -669,7 +679,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         });
         setViewport(resetViewport());
       } catch (err) {
-        setStatusBanner(formatErrorMessage(err, 'Could not import photo from your library.'));
+        setStatusBanner(formatErrorMessage(err, t('live.importFailed')));
       }
     }, [savePhotoAndOpenSheet]);
 
@@ -699,7 +709,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             await handleImportPhoto();
           }
         } catch (err) {
-          setStatusBanner(formatErrorMessage(err, 'Could not switch camera source.'));
+          setStatusBanner(formatErrorMessage(err, t('live.streamStartError')));
         }
       },
       [confirmLeaveIfRecording, handleImportPhoto, sourceManager, sourceState.activeSource?.id]
@@ -723,7 +733,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                 autoIdentify
               });
             } catch (err) {
-              setStatusBanner(formatErrorMessage(err, 'Failed to save specimen photo.'));
+              setStatusBanner(formatErrorMessage(err, t('live.photoCaptureFailed')));
             } finally {
               setIsCapturing(false);
             }
@@ -734,7 +744,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         }
 
         if (!cameraRef.current || !cameraReady) {
-          setStatusBanner('Camera is still getting ready. Try again in a moment.');
+          setStatusBanner(t('live.connectingTitle'));
           return;
         }
 
@@ -745,7 +755,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             quality: 0.85
           });
           if (!photo?.uri) {
-            throw new Error('No image was captured.');
+            throw new Error(t('live.photoCaptureFailed'));
           }
           const base64 = photo.base64 ?? (await readUriAsBase64(photo.uri));
           await savePhotoAndOpenSheet({
@@ -755,7 +765,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             autoIdentify
           });
         } catch (err) {
-          setStatusBanner(formatErrorMessage(err, 'Could not capture photo. Please try again.'));
+          setStatusBanner(formatErrorMessage(err, t('live.photoCaptureFailed')));
         } finally {
           setIsCapturing(false);
         }
@@ -783,13 +793,13 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           activeRecordPromiseRef.current = null;
           setRecordingActive(false);
           setRecordingElapsedMs(0);
-          setStatusBanner(formatErrorMessage(err, 'Could not stop video recording cleanly.'));
+          setStatusBanner(formatErrorMessage(err, t('live.recordingError')));
         }
         return;
       }
 
       if (sourceState.activeSource?.source === 'photo-import' || !cameraRef.current || !cameraReady) {
-        setStatusBanner('Select a live camera source to record video.');
+        setStatusBanner(t('live.noCameraTitle'));
         return;
       }
 
@@ -823,12 +833,12 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           }
 
           if (!result?.uri) {
-            throw new Error('Video recording finished without a file.');
+            throw new Error(t('live.recordingEmpty'));
           }
 
           const fileInfo = await FileSystem.getInfoAsync(result.uri);
           const fileSize = fileInfo.exists && 'size' in fileInfo ? fileInfo.size : undefined;
-          const sizeCheck = validateRecordedVideoSize(fileSize);
+          const sizeCheck = validateRecordedVideoSize(fileSize, locale);
           if (!sizeCheck.ok) {
             await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
             setStatusBanner(sizeCheck.message);
@@ -849,7 +859,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
         } catch (err) {
           if (!session.discarded) {
-            setStatusBanner(formatErrorMessage(err, 'Could not record video. Please try again.'));
+            setStatusBanner(formatErrorMessage(err, t('live.recordingStartError')));
           }
         } finally {
           if (activeRecordingSessionRef.current === session) {
@@ -894,10 +904,15 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         setSheetError(null);
       }
       try {
-        const nextTitle = !targetSpecimen.title.trim() ? targetSpecimen.aiAnalysis.title : undefined;
+        const fresh = await storage.getSpecimen(targetSpecimenId);
+        if (!fresh) {
+          return;
+        }
+        const analysisToReveal = fresh.aiAnalysis ?? targetSpecimen.aiAnalysis;
+        const nextTitle = !fresh.title.trim() ? analysisToReveal.title : undefined;
         const updated = await storage.updateSpecimen(targetSpecimenId, {
           aiAnalysis: {
-            ...targetSpecimen.aiAnalysis,
+            ...analysisToReveal,
             revealed: true
           },
           ...(nextTitle ? { title: nextTitle } : {})
@@ -908,7 +923,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         onSpecimenUpdated?.(updated);
       } catch (err) {
         if (sheetSpecimenIdRef.current === targetSpecimenId) {
-          setSheetError(formatErrorMessage(err, 'Could not reveal the answer right now.'));
+          setSheetError(formatErrorMessage(err, t('discovery.revealFailed')));
         }
       }
     }, [onSpecimenUpdated, sheetSpecimen, storage]);
@@ -943,7 +958,8 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           mimeType,
           questTitle: activeQuestStep.questTitle,
           stepPrompt: activeQuestStep.stepPrompt,
-          ageLevel: settings.ageLevel
+          ageLevel: settings.ageLevel,
+          locale: settings.language
         });
         if (sheetSpecimenIdRef.current === targetSpecimenId) {
           setQuestFeedback({ matches: result.matches, feedback: result.feedback });
@@ -962,7 +978,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
         }
       } catch (err) {
         if (sheetSpecimenIdRef.current === targetSpecimenId) {
-          setSheetError(formatErrorMessage(err, 'Could not check this quest step right now.'));
+          setSheetError(formatErrorMessage(err, t('discovery.verifyQuestFailed')));
         }
       } finally {
         checkingQuestInFlightRef.current.delete(targetSpecimenId);
@@ -1010,12 +1026,17 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             analysisSummary: targetSpecimen.aiAnalysis.summary,
             history: targetSpecimen.chatHistory,
             question,
-            ageLevel: settings.ageLevel
+            ageLevel: settings.ageLevel,
+            locale: settings.language
           });
 
+          const fresh = await storage.getSpecimen(targetSpecimenId);
+          if (!fresh || !fresh.aiAnalysis?.revealed) {
+            return false;
+          }
           const now = new Date().toISOString();
           const nextHistory: ChatMessage[] = [
-            ...targetSpecimen.chatHistory,
+            ...fresh.chatHistory,
             { id: generateUuid(), role: 'user', content: question, createdAt: now },
             { id: generateUuid(), role: 'assistant', content: response.reply, createdAt: now }
           ];
@@ -1029,7 +1050,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           return sheetSpecimenIdRef.current === targetSpecimenId;
         } catch (err) {
           if (sheetSpecimenIdRef.current === targetSpecimenId) {
-            setSheetError(formatErrorMessage(err, 'Could not send your follow-up question.'));
+            setSheetError(formatErrorMessage(err, t('discovery.chatSendFailed')));
           }
           return false;
         } finally {
@@ -1073,7 +1094,8 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           : 'undetermined'
       : 'undetermined';
     const permissionRecovery = resolveCameraPermissionRecovery(permissionStatus, {
-      canAskAgain: cameraPermission?.canAskAgain
+      canAskAgain: cameraPermission?.canAskAgain,
+      locale
     });
     const isUsbPermissionDenied =
       sourceState.status === 'permission-denied' &&
@@ -1112,7 +1134,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
       previewSize.width,
       previewSize.height
     );
-    const activeSourceLabel = sourceState.activeSource?.name ?? 'Camera Source';
+    const activeSourceLabel = sourceState.activeSource?.name ?? t('live.cameraSource');
     const recordMuted = Boolean(microphonePermission && !microphonePermission.granted);
 
     return (
@@ -1123,7 +1145,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             style={styles.sourcePill}
             onPress={() => setSourceSheetVisible(true)}
             accessibilityRole="button"
-            accessibilityLabel={`Switch camera source. Current: ${activeSourceLabel}`}
+            accessibilityLabel={`${t('live.cameraSource')}: ${activeSourceLabel}`}
           >
             {sourceState.activeSource?.source === 'usb-uvc' ? (
               <Usb size={18} color={theme.colors.teal} />
@@ -1142,7 +1164,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
             style={styles.topIconButton}
             onPress={() => void handleImportPhoto()}
             accessibilityRole="button"
-            accessibilityLabel="Import photo from library"
+            accessibilityLabel={t('live.importPhoto')}
           >
             <Images size={22} color={theme.colors.slate} />
           </TouchableOpacity>
@@ -1165,7 +1187,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                 style={styles.questClearButton}
                 onPress={onClearActiveQuestStep}
                 accessibilityRole="button"
-                accessibilityLabel="Clear active quest step"
+                accessibilityLabel={t('live.clearActiveQuest')}
               >
                 <X size={18} color={theme.colors.indigo} />
               </TouchableOpacity>
@@ -1182,17 +1204,17 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               style={styles.bannerClose}
               onPress={() => setStatusBanner(null)}
               accessibilityRole="button"
-              accessibilityLabel="Dismiss message"
+              accessibilityLabel={t('common.dismiss')}
             >
               <X size={18} color={theme.colors.danger} />
             </TouchableOpacity>
           </View>
         ) : null}
 
-        {/* Viewport stage */}
-        <View style={styles.viewportContainer} onLayout={handlePreviewLayout}>
+        {/* Viewport stage keeps physical LTR so pan/zoom/crosshair math never mirrors in RTL */}
+        <View style={[styles.viewportContainer, { direction: 'ltr' }]} onLayout={handlePreviewLayout}>
           {showPermissionRecovery ? (
-            <View style={styles.recoveryCard}>
+            <View style={[styles.recoveryCard, { direction: isRTL ? 'rtl' : 'ltr' }]}>
               <View style={styles.recoveryIconWrap}>
                 {isUsbPermissionDenied ? (
                   <Usb size={32} color={theme.colors.teal} />
@@ -1202,8 +1224,8 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               </View>
               <Text style={styles.recoveryTitle}>
                 {isUsbPermissionDenied
-                  ? 'USB Microscope Access Needed'
-                  : permissionRecovery.title || 'Camera Access Needed'}
+                  ? t('live.cameraNeededTitle')
+                  : permissionRecovery.title || t('live.cameraNeededTitle')}
               </Text>
               <Text style={styles.recoveryMessage}>
                 {sourceState.status === 'permission-denied' && sourceState.errorMessage
@@ -1218,8 +1240,8 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                 >
                   <Text style={styles.recoveryPrimaryText}>
                     {isUsbPermissionDenied
-                      ? 'Retry USB Access'
-                      : (permissionRecovery.primaryLabel ?? 'Allow Camera')}
+                      ? t('common.retry')
+                      : (permissionRecovery.primaryLabel ?? t('live.allowCamera'))}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -1229,33 +1251,31 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                 >
                   <Images size={18} color={theme.colors.slate} />
                   <Text style={styles.recoverySecondaryText}>
-                    {permissionRecovery.fallbackLabel ?? 'Import Photo'}
+                    {permissionRecovery.fallbackLabel ?? t('live.importPhoto')}
                   </Text>
                 </TouchableOpacity>
               </View>
             </View>
           ) : isPhotoImportSource && !importedPreview ? (
-            <View style={styles.recoveryCard}>
+            <View style={[styles.recoveryCard, { direction: isRTL ? 'rtl' : 'ltr' }]}>
               <View style={styles.recoveryIconWrap}>
                 <Images size={32} color={theme.colors.indigo} />
               </View>
-              <Text style={styles.recoveryTitle}>Import a Specimen Photo</Text>
-              <Text style={styles.recoveryMessage}>
-                Choose any photo from your library to zoom in, center the crosshair, and ask AI.
-              </Text>
+              <Text style={styles.recoveryTitle}>{t('live.photoImportTitle')}</Text>
+              <Text style={styles.recoveryMessage}>{t('live.photoImportBody')}</Text>
               <TouchableOpacity
                 style={styles.recoveryPrimaryButton}
                 onPress={() => void handleImportPhoto()}
                 accessibilityRole="button"
               >
                 <Images size={18} color="#FFFFFF" />
-                <Text style={styles.recoveryPrimaryText}>Choose Photo</Text>
+                <Text style={styles.recoveryPrimaryText}>{t('live.photoImportButton')}</Text>
               </TouchableOpacity>
             </View>
           ) : cameraMountError ? (
-            <View style={styles.recoveryCard}>
+            <View style={[styles.recoveryCard, { direction: isRTL ? 'rtl' : 'ltr' }]}>
               <AlertCircle size={32} color={theme.colors.danger} />
-              <Text style={styles.recoveryTitle}>Camera Unavailable</Text>
+              <Text style={styles.recoveryTitle}>{t('live.cameraErrorTitle')}</Text>
               <Text style={styles.recoveryMessage}>{cameraMountError}</Text>
               <TouchableOpacity
                 style={styles.recoverySecondaryButton}
@@ -1263,7 +1283,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                 accessibilityRole="button"
               >
                 <Images size={18} color={theme.colors.slate} />
-                <Text style={styles.recoverySecondaryText}>Import Photo</Text>
+                <Text style={styles.recoverySecondaryText}>{t('live.importPhoto')}</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -1336,7 +1356,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                 <View style={styles.recordingBadge} accessibilityLiveRegion="polite">
                   <View style={styles.recordingDot} />
                   <Text style={styles.recordingText}>
-                    REC {formatRecordingDuration(recordingElapsedMs)}
+                    {t('live.recBadge', { duration: formatRecordingDuration(recordingElapsedMs) })}
                   </Text>
                 </View>
               ) : null}
@@ -1352,7 +1372,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                   style={styles.toolButton}
                   onPress={() => setViewport((prev) => applyPinchZoom(prev, ZOOM_BUTTON_STEP))}
                   accessibilityRole="button"
-                  accessibilityLabel="Zoom in"
+                  accessibilityLabel={t('common.zoomIn')}
                 >
                   <Plus size={22} color={theme.colors.slate} />
                 </TouchableOpacity>
@@ -1360,7 +1380,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                   style={styles.toolButton}
                   onPress={() => setViewport((prev) => applyPinchZoom(prev, 1 / ZOOM_BUTTON_STEP))}
                   accessibilityRole="button"
-                  accessibilityLabel="Zoom out"
+                  accessibilityLabel={t('common.zoomOut')}
                 >
                   <Minus size={22} color={theme.colors.slate} />
                 </TouchableOpacity>
@@ -1368,7 +1388,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                   style={styles.toolButton}
                   onPress={() => setViewport(resetViewport())}
                   accessibilityRole="button"
-                  accessibilityLabel="Reset zoom and center"
+                  accessibilityLabel={t('live.fitFullView')}
                 >
                   <RotateCcw size={20} color={theme.colors.slate} />
                 </TouchableOpacity>
@@ -1382,7 +1402,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                   }
                   accessibilityRole="button"
                   accessibilityState={{ selected: viewport.crosshairVisible }}
-                  accessibilityLabel="Toggle crosshair"
+                  accessibilityLabel={t('live.toggleCrosshair')}
                 >
                   <Crosshair
                     size={20}
@@ -1399,7 +1419,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
                   }
                   accessibilityRole="button"
                   accessibilityState={{ selected: viewport.setCenterMode }}
-                  accessibilityLabel="Tap preview to set crosshair center"
+                  accessibilityLabel={t('live.setCenterHintMobile')}
                 >
                   <Focus size={20} color={theme.colors.slate} />
                 </TouchableOpacity>
@@ -1424,7 +1444,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               <Text
                 style={[styles.modePillText, captureMode === 'photo' && styles.modePillTextActive]}
               >
-                Photo
+                {t('common.photo')}
               </Text>
             </TouchableOpacity>
 
@@ -1441,7 +1461,7 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               <Text
                 style={[styles.modePillText, captureMode === 'video' && styles.modePillTextActive]}
               >
-                Video
+                {t('common.video')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1452,10 +1472,10 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               onPress={() => void handleImportPhoto()}
               disabled={isRecording}
               accessibilityRole="button"
-              accessibilityLabel="Import photo"
+              accessibilityLabel={t('live.importPhoto')}
             >
               <Images size={22} color={theme.colors.slate} />
-              <Text style={styles.sideActionLabel}>Import</Text>
+              <Text style={styles.sideActionLabel}>{t('live.importPhoto')}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1470,9 +1490,9 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               accessibilityLabel={
                 captureMode === 'video'
                   ? isRecording
-                    ? 'Stop recording video'
-                    : 'Start recording video'
-                  : 'Capture photo'
+                    ? t('live.stopRecording')
+                    : t('live.recordVideo')
+                  : t('live.takePhoto')
               }
             >
               {isCapturing ? (
@@ -1497,10 +1517,10 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
               onPress={() => void handleCapturePhoto(true)}
               disabled={isCapturing || isRecording || showPermissionRecovery}
               accessibilityRole="button"
-              accessibilityLabel="Capture photo and ask AI to identify"
+              accessibilityLabel={t('live.askAI')}
             >
               <Sparkles size={22} color="#FFFFFF" />
-              <Text style={styles.askAiLabel}>Ask AI</Text>
+              <Text style={styles.askAiLabel}>{t('live.askAI')}</Text>
             </TouchableOpacity>
           </View>
         </View>

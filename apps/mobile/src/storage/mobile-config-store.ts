@@ -1,10 +1,13 @@
 import {
+  DEFAULT_LOCALE,
   DEFAULT_MODELS,
   PinRequiredError,
+  isSupportedLocale,
   type AgeLevel,
   type ApiKeyStatus,
   type AppSettingsView,
-  type BYOKProviderKind
+  type BYOKProviderKind,
+  type SupportedLocale
 } from '@max-scope/core';
 import {
   basenameUri,
@@ -21,6 +24,8 @@ const CONFIG_VERSION = 1;
 const PIN_REGEX = /^\d{4}$/;
 const PIN_SALT_BYTES = 16;
 const MIN_KEY_LENGTH_FOR_LAST4 = 8;
+const MAX_PIN_ATTEMPTS = 5;
+const PIN_LOCKOUT_MS = 30_000;
 
 const VALID_AGE_LEVELS = new Set<AgeLevel>(['6-9', '10-13', '14+']);
 const VALID_PROVIDERS: readonly BYOKProviderKind[] = ['anthropic', 'gemini', 'openai'];
@@ -39,6 +44,7 @@ interface PersistedMobileConfig {
   version: number;
   workspacePath: string;
   ageLevel: AgeLevel;
+  language: SupportedLocale;
   activeProvider: BYOKProviderKind;
   models: Record<BYOKProviderKind, string>;
   apiKeys: Partial<Record<BYOKProviderKind, StoredApiKeyMeta>>;
@@ -47,6 +53,7 @@ interface PersistedMobileConfig {
 
 export interface MobileSettingsPatch {
   ageLevel?: AgeLevel;
+  language?: SupportedLocale;
   workspacePath?: string;
   activeProvider?: BYOKProviderKind;
   models?: Partial<Record<BYOKProviderKind, string>>;
@@ -73,6 +80,12 @@ function assertProviderKind(kind: BYOKProviderKind): void {
 function assertAgeLevel(level: AgeLevel): void {
   if (!VALID_AGE_LEVELS.has(level)) {
     throw new Error(`Unsupported age level: ${String(level)}`);
+  }
+}
+
+function assertLanguage(language: SupportedLocale): void {
+  if (!isSupportedLocale(language)) {
+    throw new Error(`Unsupported language: ${String(language)}`);
   }
 }
 
@@ -108,14 +121,20 @@ export class MobileConfigStore {
   private readonly crypto: CryptoAdapter;
   private readonly rootDir: string;
   private readonly configFileUri: string;
+  private readonly now: () => number;
+  private readonly defaultLanguage: SupportedLocale;
   private writeQueue: Promise<void> = Promise.resolve();
   private pinUnlocked = false;
+  private failedPinAttempts = 0;
+  private pinLockedUntil = 0;
 
   constructor(
     fs: FileSystemAdapter,
     secureStore: SecureStoreAdapter,
     crypto: CryptoAdapter,
-    rootDir: string
+    rootDir: string,
+    now: () => number = Date.now,
+    defaultLanguage: SupportedLocale = DEFAULT_LOCALE
   ) {
     if (!rootDir.trim()) {
       throw new Error('Config root directory cannot be empty.');
@@ -125,6 +144,31 @@ export class MobileConfigStore {
     this.crypto = crypto;
     this.rootDir = normalizeDirUri(rootDir);
     this.configFileUri = joinUri(this.rootDir, CONFIG_FILE_NAME);
+    this.now = now;
+    this.defaultLanguage = isSupportedLocale(defaultLanguage) ? defaultLanguage : DEFAULT_LOCALE;
+  }
+
+  private assertNotPinLockedOut(): void {
+    const remainingMs = this.pinLockedUntil - this.now();
+    if (remainingMs > 0) {
+      const waitSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
+      throw new PinRequiredError(
+        `Too many incorrect PIN attempts. Please wait ${waitSeconds}s and try again.`
+      );
+    }
+  }
+
+  private recordFailedPinAttempt(): void {
+    this.failedPinAttempts += 1;
+    if (this.failedPinAttempts >= MAX_PIN_ATTEMPTS) {
+      this.pinLockedUntil = this.now() + PIN_LOCKOUT_MS;
+      this.failedPinAttempts = 0;
+    }
+  }
+
+  private resetPinLockout(): void {
+    this.failedPinAttempts = 0;
+    this.pinLockedUntil = 0;
   }
 
   /** Returns sanitized settings (never raw API keys or PIN hashes). */
@@ -135,10 +179,21 @@ export class MobileConfigStore {
     });
   }
 
+  /** Updates the active display & AI language. */
+  async setLanguage(language: SupportedLocale): Promise<AppSettingsView> {
+    assertLanguage(language);
+    return this.updateConfig((config) => {
+      config.language = language;
+    });
+  }
+
   /** Updates non-secret settings; blank model strings reset that provider to its default. */
   async updateSettings(patch: MobileSettingsPatch): Promise<AppSettingsView> {
     if (patch.ageLevel !== undefined) {
       assertAgeLevel(patch.ageLevel);
+    }
+    if (patch.language !== undefined) {
+      assertLanguage(patch.language);
     }
     if (patch.activeProvider !== undefined) {
       assertProviderKind(patch.activeProvider);
@@ -155,6 +210,9 @@ export class MobileConfigStore {
     return this.updateConfig((config) => {
       if (patch.ageLevel !== undefined) {
         config.ageLevel = patch.ageLevel;
+      }
+      if (patch.language !== undefined) {
+        config.language = patch.language;
       }
       if (patch.workspacePath !== undefined) {
         config.workspacePath = normalizeDirUri(patch.workspacePath);
@@ -258,20 +316,29 @@ export class MobileConfigStore {
       config.pin = { salt: saltHex, hash: hashHex };
       await this.writeConfig(config);
       this.pinUnlocked = false;
+      this.resetPinLockout();
       return this.toSettingsView(config);
     });
   }
 
   /** Verifies a 4-digit PIN and unlocks the session on match. */
   async verifyPin(pin: string): Promise<boolean> {
+    this.assertNotPinLockedOut();
     if (!PIN_REGEX.test(pin)) {
       return false;
     }
     return this.runExclusive(async () => {
+      this.assertNotPinLockedOut();
       const config = await this.readConfig();
+      if (!config.pin) {
+        return false;
+      }
       const matched = await this.verifyStoredPin(pin, config.pin);
       if (matched) {
         this.pinUnlocked = true;
+        this.resetPinLockout();
+      } else {
+        this.recordFailedPinAttempt();
       }
       return matched;
     });
@@ -284,13 +351,16 @@ export class MobileConfigStore {
       if (!config.pin) {
         return this.toSettingsView(config);
       }
+      this.assertNotPinLockedOut();
       const matched = await this.verifyStoredPin(currentPin, config.pin);
       if (!matched) {
+        this.recordFailedPinAttempt();
         throw new PinRequiredError('Incorrect Parent/Teacher PIN.');
       }
       delete config.pin;
       await this.writeConfig(config);
       this.pinUnlocked = false;
+      this.resetPinLockout();
       return this.toSettingsView(config);
     });
   }
@@ -319,6 +389,7 @@ export class MobileConfigStore {
       config.activeProvider = VALID_PROVIDERS[0];
       await this.writeConfig(config);
       this.pinUnlocked = false;
+      this.resetPinLockout();
     });
   }
 
@@ -349,6 +420,7 @@ export class MobileConfigStore {
       version: CONFIG_VERSION,
       workspacePath: this.rootDir,
       ageLevel: '10-13',
+      language: this.defaultLanguage,
       activeProvider: VALID_PROVIDERS[0],
       models: { ...DEFAULT_MODELS },
       apiKeys: {}
@@ -370,6 +442,8 @@ export class MobileConfigStore {
       typeof raw.ageLevel === 'string' && VALID_AGE_LEVELS.has(raw.ageLevel as AgeLevel)
         ? (raw.ageLevel as AgeLevel)
         : defaults.ageLevel;
+
+    const language = isSupportedLocale(raw.language) ? raw.language : defaults.language;
 
     const activeProvider = isProviderKind(raw.activeProvider)
       ? raw.activeProvider
@@ -414,6 +488,7 @@ export class MobileConfigStore {
       version: CONFIG_VERSION,
       workspacePath,
       ageLevel,
+      language,
       activeProvider,
       models,
       apiKeys,
@@ -491,6 +566,7 @@ export class MobileConfigStore {
       workspacePath: config.workspacePath,
       workspaceName: basenameUri(config.workspacePath) || config.workspacePath,
       ageLevel: config.ageLevel,
+      language: config.language,
       activeProvider: config.activeProvider,
       models: { ...config.models },
       apiKeys,

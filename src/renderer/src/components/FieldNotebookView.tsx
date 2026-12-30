@@ -11,19 +11,21 @@ import {
   Maximize2,
   Minus,
   Plus,
-  RefreshCw,
   Search,
   Sparkles,
   Trash2,
   Video,
   X
 } from 'lucide-react';
+import { getSpecimenDisplayTitle as getCoreSpecimenDisplayTitle } from '@max-scope/core/specimen-helpers';
+import type { SupportedLocale } from '@shared/i18n';
 import type {
   ActiveQuestStepRef,
   AgeLevel,
   QuestWithProgress,
   Specimen
 } from '@shared/types';
+import { useI18n } from '../i18n/I18nContext';
 import { DiscoveryCard } from './DiscoveryCard';
 
 export interface FieldNotebookViewProps {
@@ -34,6 +36,7 @@ export interface FieldNotebookViewProps {
   activeQuestStep: ActiveQuestStepRef | null;
   onSelectSpecimen: (specimenId: string | null) => void;
   onOpenSettings: () => void;
+  onOpenLiveScope?: () => void;
   onSpecimenUpdated: (specimen: Specimen) => void;
   onSpecimenDeleted: (specimenId: string) => void;
   onQuestVerified: (quest: QuestWithProgress, specimen: Specimen) => void;
@@ -41,11 +44,14 @@ export interface FieldNotebookViewProps {
 
 type NotebookFilter = 'all' | 'photo' | 'video' | 'ai';
 
-const FILTER_OPTIONS: Array<{ value: NotebookFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'photo', label: 'Photos' },
-  { value: 'video', label: 'Videos' },
-  { value: 'ai', label: 'AI Identified' }
+const FILTER_OPTIONS: Array<{
+  value: NotebookFilter;
+  labelKey: 'notebook.filterAll' | 'notebook.filterPhotos' | 'notebook.filterVideos' | 'notebook.filterAi';
+}> = [
+  { value: 'all', labelKey: 'notebook.filterAll' },
+  { value: 'photo', labelKey: 'notebook.filterPhotos' },
+  { value: 'video', labelKey: 'notebook.filterVideos' },
+  { value: 'ai', labelKey: 'notebook.filterAi' }
 ];
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -85,22 +91,31 @@ function formatErrorMessage(err: unknown, fallback: string): string {
   return cleaned || fallback;
 }
 
-function getSpecimenDisplayTitle(specimen: Specimen): string {
+function getSpecimenDisplayTitle(
+  specimen: Specimen,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useI18n>['t']
+): string {
   if (specimen.aiAnalysis && !specimen.aiAnalysis.revealed) {
-    return 'Mystery Specimen';
+    return t('specimen.mystery');
   }
-  const trimmedTitle = specimen.title.trim();
-  if (trimmedTitle) return trimmedTitle;
-  const trimmedAiTitle = specimen.aiAnalysis?.title.trim();
-  if (trimmedAiTitle) return trimmedAiTitle;
-  return specimen.type === 'video' ? 'Untitled Video' : 'Untitled Photo';
+  const hasExplicitTitle = Boolean(specimen.title.trim() || specimen.aiAnalysis?.title.trim());
+  if (hasExplicitTitle) {
+    return getCoreSpecimenDisplayTitle(specimen, locale);
+  }
+  return specimen.type === 'video' ? t('specimen.untitledVideo') : t('specimen.untitledPhoto');
 }
 
-function matchesSearchQuery(specimen: Specimen, queryLower: string): boolean {
+function matchesSearchQuery(
+  specimen: Specimen,
+  queryLower: string,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useI18n>['t']
+): boolean {
   const haystacks: string[] = [
     specimen.title,
     specimen.notes,
-    getSpecimenDisplayTitle(specimen)
+    getSpecimenDisplayTitle(specimen, locale, t)
   ];
 
   // Spoiler guard: never match hidden AI analysis fields while unrevealed.
@@ -138,6 +153,7 @@ function SpecimenDetailView({
   onSpecimenDeleted,
   onQuestVerified
 }: SpecimenDetailProps) {
+  const { locale, t, formatDate } = useI18n();
   const [titleDraft, setTitleDraft] = useState(specimen.title);
   const [notesDraft, setNotesDraft] = useState(specimen.notes);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -186,10 +202,10 @@ function SpecimenDetailView({
     } catch (err) {
       if (mountedRef.current) {
         setSaveState('error');
-        setSaveError(formatErrorMessage(err, 'Could not save changes.'));
+        setSaveError(formatErrorMessage(err, t('notebook.saveChangesError')));
       }
     }
-  }, []);
+  }, [t]);
 
   const flushPendingSave = useCallback(() => {
     if (debounceTimerRef.current !== null) {
@@ -283,7 +299,7 @@ function SpecimenDetailView({
     try {
       await window.maxScope.showItemInFolder(specimen.id);
     } catch (err) {
-      setActionError(formatErrorMessage(err, 'Could not open folder.'));
+      setActionError(formatErrorMessage(err, t('notebook.openFolderError')));
     }
   };
 
@@ -300,7 +316,7 @@ function SpecimenDetailView({
       onSpecimenDeleted(specimen.id);
       onBack();
     } catch (err) {
-      setActionError(formatErrorMessage(err, 'Could not delete specimen.'));
+      setActionError(formatErrorMessage(err, t('notebook.deleteError')));
       setDeleting(false);
     }
   };
@@ -314,23 +330,19 @@ function SpecimenDetailView({
         imageBase64: '',
         mimeType: specimen.mimeType,
         ageLevel,
+        locale,
         revealImmediately: true
       });
       onSpecimenUpdated(updated);
     } catch (err) {
-      setReExplainError(
-        formatErrorMessage(err, 'Could not re-explain this specimen right now.')
-      );
+      setReExplainError(formatErrorMessage(err, t('discovery.reExplainFailed')));
     } finally {
       setReExplaining(false);
     }
   };
 
-  const displayTitle = getSpecimenDisplayTitle(specimen);
+  const displayTitle = getSpecimenDisplayTitle(specimen, locale, t);
   const isUnrevealed = Boolean(specimen.aiAnalysis && !specimen.aiAnalysis.revealed);
-  const isDifferentAgeLevel = Boolean(
-    specimen.aiAnalysis?.revealed && specimen.aiAnalysis.ageLevel !== ageLevel
-  );
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
@@ -342,14 +354,14 @@ function SpecimenDetailView({
             onClick={handleBackClick}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-lab-border bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Back to Notebook
+            <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
+            {t('notebook.backToNotebook')}
           </button>
           <div className="min-w-0">
             <h1 className="truncate text-base font-bold text-slate-900">{displayTitle}</h1>
             <p className="text-[11px] text-slate-500">
-              {specimen.type === 'video' ? 'Video Clip' : 'Photo'} ·{' '}
-              {formatTimestamp(specimen.createdAt)}
+              {specimen.type === 'video' ? t('common.videoClip') : t('common.photo')} ·{' '}
+              {formatDate(specimen.createdAt) || formatTimestamp(specimen.createdAt)}
             </p>
           </div>
         </div>
@@ -361,12 +373,14 @@ function SpecimenDetailView({
             className="inline-flex items-center gap-1.5 rounded-lg border border-lab-border bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
           >
             <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            Show in Folder
+            {t('notebook.showInFolder')}
           </button>
 
           {confirmingDelete ? (
             <div className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1">
-              <span className="text-xs font-semibold text-rose-800">Delete?</span>
+              <span className="text-xs font-semibold text-rose-800">
+                {t('common.deleteQuestion')}
+              </span>
               <button
                 type="button"
                 disabled={deleting}
@@ -374,7 +388,7 @@ function SpecimenDetailView({
                 className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
               >
                 {deleting && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-                Confirm Delete
+                {t('common.confirmDelete')}
               </button>
               <button
                 type="button"
@@ -382,7 +396,7 @@ function SpecimenDetailView({
                 onClick={() => setConfirmingDelete(false)}
                 className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           ) : (
@@ -392,7 +406,7 @@ function SpecimenDetailView({
               className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-50"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Delete
+              {t('common.delete')}
             </button>
           )}
         </div>
@@ -412,12 +426,12 @@ function SpecimenDetailView({
           {specimen.type === 'photo' && (
             <div className="flex items-center justify-between border-b border-lab-border bg-slate-50 px-3 py-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Specimen Preview
+                {t('notebook.specimenPreview')}
               </span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  aria-label="Zoom out"
+                  aria-label={t('common.zoomOut')}
                   disabled={photoZoom <= MIN_DETAIL_ZOOM}
                   onClick={() =>
                     setPhotoZoom((z) => Math.max(MIN_DETAIL_ZOOM, Math.round((z - DETAIL_ZOOM_STEP) * 100) / 100))
@@ -431,7 +445,7 @@ function SpecimenDetailView({
                 </span>
                 <button
                   type="button"
-                  aria-label="Zoom in"
+                  aria-label={t('common.zoomIn')}
                   disabled={photoZoom >= MAX_DETAIL_ZOOM}
                   onClick={() =>
                     setPhotoZoom((z) => Math.min(MAX_DETAIL_ZOOM, Math.round((z + DETAIL_ZOOM_STEP) * 100) / 100))
@@ -443,10 +457,10 @@ function SpecimenDetailView({
                 <button
                   type="button"
                   onClick={() => setPhotoZoom(1)}
-                  className="ml-1 inline-flex h-7 items-center gap-1 rounded-md border border-lab-border bg-white px-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                  className="ms-1 inline-flex h-7 items-center gap-1 rounded-md border border-lab-border bg-white px-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
                 >
                   <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                  Fit
+                  {t('common.fit')}
                 </button>
               </div>
             </div>
@@ -499,7 +513,7 @@ function SpecimenDetailView({
                 ) : (
                   <Camera className="h-3.5 w-3.5 text-lab-teal" aria-hidden="true" />
                 )}
-                {specimen.type === 'video' ? 'Video' : 'Photo'}
+                {specimen.type === 'video' ? t('common.video') : t('common.photo')}
               </span>
               {specimen.width > 0 && specimen.height > 0 && (
                 <span className="tabular-nums">
@@ -521,22 +535,22 @@ function SpecimenDetailView({
           {/* Title & Notes Card */}
           <section className="rounded-2xl border border-lab-border bg-lab-surface p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900">Field Notes</h2>
+              <h2 className="text-sm font-bold text-slate-900">{t('notebook.fieldNotes')}</h2>
               <span className="text-[11px] font-medium">
                 {saveState === 'saving' && (
                   <span className="inline-flex items-center gap-1 text-slate-500">
                     <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                    Saving...
+                    {t('common.saving')}
                   </span>
                 )}
                 {saveState === 'saved' && (
                   <span className="inline-flex items-center gap-1 text-emerald-600">
                     <Check className="h-3 w-3" aria-hidden="true" />
-                    Saved
+                    {t('common.saved')}
                   </span>
                 )}
                 {saveState === 'error' && (
-                  <span className="text-rose-600">Save failed</span>
+                  <span className="text-rose-600">{t('common.saveFailed')}</span>
                 )}
               </span>
             </div>
@@ -547,7 +561,7 @@ function SpecimenDetailView({
                   htmlFor="specimen-title-input"
                   className="mb-1 block text-xs font-semibold text-slate-700"
                 >
-                  Title
+                  {t('notebook.titleLabel')}
                 </label>
                 <input
                   id="specimen-title-input"
@@ -555,7 +569,9 @@ function SpecimenDetailView({
                   value={titleDraft}
                   onChange={(e) => handleTitleChange(e.target.value)}
                   placeholder={
-                    isUnrevealed ? 'Mystery Specimen (add your own label)...' : 'Name this specimen...'
+                    isUnrevealed
+                      ? t('notebook.titlePlaceholderMystery')
+                      : t('notebook.titlePlaceholder')
                   }
                   className="w-full rounded-lg border border-lab-border bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-lab-teal focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-teal/20"
                 />
@@ -566,14 +582,14 @@ function SpecimenDetailView({
                   htmlFor="specimen-notes-input"
                   className="mb-1 block text-xs font-semibold text-slate-700"
                 >
-                  Notes / Observations
+                  {t('notebook.notesLabel')}
                 </label>
                 <textarea
                   id="specimen-notes-input"
                   rows={4}
                   value={notesDraft}
                   onChange={(e) => handleNotesChange(e.target.value)}
-                  placeholder="Write what you notice: colors, shapes, textures, magnification, or questions..."
+                  placeholder={t('notebook.notesPlaceholder')}
                   className="w-full resize-y rounded-lg border border-lab-border bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-lab-teal focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-teal/20"
                 />
               </div>
@@ -589,28 +605,8 @@ function SpecimenDetailView({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
                 <Sparkles className="h-4 w-4 text-lab-teal" aria-hidden="true" />
-                AI Discovery
+                {t('notebook.aiDiscovery')}
               </h2>
-
-              {specimen.type === 'photo' && specimen.aiAnalysis?.revealed && hasApiKey && (
-                <button
-                  type="button"
-                  disabled={reExplaining}
-                  onClick={() => void handleReExplain()}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
-                    isDifferentAgeLevel
-                      ? 'bg-lab-indigo text-white shadow-sm hover:bg-indigo-600'
-                      : 'border border-indigo-200 bg-indigo-50 text-lab-indigo hover:bg-indigo-100'
-                  }`}
-                >
-                  {reExplaining ? (
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                  )}
-                  Re-explain for {ageLevel}
-                </button>
-              )}
             </div>
 
             <DiscoveryCard
@@ -641,10 +637,12 @@ export function FieldNotebookView({
   activeQuestStep,
   onSelectSpecimen,
   onOpenSettings,
+  onOpenLiveScope,
   onSpecimenUpdated,
   onSpecimenDeleted,
   onQuestVerified
 }: FieldNotebookViewProps) {
+  const { locale, t, formatDate } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<NotebookFilter>('all');
 
@@ -659,10 +657,10 @@ export function FieldNotebookView({
       if (filter === 'photo' && specimen.type !== 'photo') return false;
       if (filter === 'video' && specimen.type !== 'video') return false;
       if (filter === 'ai' && !specimen.aiAnalysis) return false;
-      if (queryLower && !matchesSearchQuery(specimen, queryLower)) return false;
+      if (queryLower && !matchesSearchQuery(specimen, queryLower, locale, t)) return false;
       return true;
     });
-  }, [specimens, filter, searchQuery]);
+  }, [specimens, filter, searchQuery, locale, t]);
 
   if (selectedSpecimen) {
     return (
@@ -691,10 +689,19 @@ export function FieldNotebookView({
             <BookOpen className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-lg font-bold leading-tight text-slate-900">Field Notebook</h1>
+            <h1 className="text-lg font-bold leading-tight text-slate-900">
+              {t('notebook.title')}
+            </h1>
             <p className="text-xs text-slate-500">
-              {specimens.length} saved specimen{specimens.length === 1 ? '' : 's'}
-              {hasActiveFilters ? ` · Showing ${filteredSpecimens.length}` : ''}
+              {t(
+                specimens.length === 1
+                  ? 'notebook.specimenCountOne'
+                  : 'notebook.specimenCountOther',
+                { count: specimens.length }
+              )}
+              {hasActiveFilters
+                ? t('notebook.showingCount', { count: filteredSpecimens.length })
+                : ''}
             </p>
           </div>
         </div>
@@ -702,23 +709,23 @@ export function FieldNotebookView({
         <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
           <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
             <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+              className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
             />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search specimens or notes..."
-              aria-label="Search specimens"
-              className="w-full rounded-lg border border-lab-border bg-slate-50 py-1.5 pl-8 pr-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-teal focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-teal/20"
+              placeholder={t('notebook.searchPlaceholder')}
+              aria-label={t('notebook.searchAriaLabel')}
+              className="w-full rounded-lg border border-lab-border bg-slate-50 py-1.5 ps-8 pe-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-teal focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-teal/20"
             />
             {searchQuery && (
               <button
                 type="button"
-                aria-label="Clear search"
+                aria-label={t('notebook.clearSearch')}
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                className="absolute end-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -727,7 +734,7 @@ export function FieldNotebookView({
 
           <div
             role="group"
-            aria-label="Filter specimens"
+            aria-label={t('notebook.filterAriaLabel')}
             className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
           >
             {FILTER_OPTIONS.map((option) => {
@@ -744,7 +751,7 @@ export function FieldNotebookView({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {option.label}
+                  {t(option.labelKey)}
                 </button>
               );
             })}
@@ -758,17 +765,22 @@ export function FieldNotebookView({
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-lab-teal">
             <Camera className="h-6 w-6" aria-hidden="true" />
           </div>
-          <h2 className="text-base font-bold text-slate-900">Your Field Notebook is empty</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Capture photos or record short videos in Live Scope to start building your discovery
-            collection.
-          </p>
+          <h2 className="text-base font-bold text-slate-900">{t('notebook.emptyTitle')}</h2>
+          <p className="mt-1 text-sm text-slate-500">{t('notebook.emptyBody')}</p>
+          {onOpenLiveScope && (
+            <button
+              type="button"
+              onClick={onOpenLiveScope}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-lab-teal px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-teal-700"
+            >
+              <Camera className="h-4 w-4" aria-hidden="true" />
+              {t('notebook.openLiveScope')}
+            </button>
+          )}
         </section>
       ) : filteredSpecimens.length === 0 ? (
         <section className="rounded-2xl border border-dashed border-slate-300 bg-lab-surface p-10 text-center">
-          <p className="text-sm font-semibold text-slate-700">
-            No specimens match your current search or filter.
-          </p>
+          <p className="text-sm font-semibold text-slate-700">{t('notebook.noMatches')}</p>
           <button
             type="button"
             onClick={() => {
@@ -777,13 +789,13 @@ export function FieldNotebookView({
             }}
             className="mt-3 rounded-lg border border-lab-border bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
           >
-            Clear Filters
+            {t('notebook.clearFilters')}
           </button>
         </section>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {filteredSpecimens.map((specimen) => {
-            const displayTitle = getSpecimenDisplayTitle(specimen);
+            const displayTitle = getSpecimenDisplayTitle(specimen, locale, t);
             const isUnrevealed = Boolean(specimen.aiAnalysis && !specimen.aiAnalysis.revealed);
             const isRevealedAI = Boolean(specimen.aiAnalysis && specimen.aiAnalysis.revealed);
             const thumbFile = specimen.thumbnailFileName || specimen.fileName;
@@ -793,7 +805,7 @@ export function FieldNotebookView({
                 key={specimen.id}
                 type="button"
                 onClick={() => onSelectSpecimen(specimen.id)}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-lab-border bg-lab-surface text-left shadow-sm transition hover:-translate-y-0.5 hover:border-lab-teal/50 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-lab-teal/30"
+                className="group flex flex-col overflow-hidden rounded-2xl border border-lab-border bg-lab-surface text-start shadow-sm transition hover:-translate-y-0.5 hover:border-lab-teal/50 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-lab-teal/30"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-lab-charcoal">
                   <img
@@ -804,7 +816,7 @@ export function FieldNotebookView({
                   />
 
                   {/* Type & Video Duration Badge */}
-                  <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-slate-950/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+                  <span className="absolute start-2 top-2 inline-flex items-center gap-1 rounded-full bg-slate-950/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
                     {specimen.type === 'video' ? (
                       <>
                         <Video className="h-3 w-3" aria-hidden="true" />
@@ -820,23 +832,23 @@ export function FieldNotebookView({
                   </span>
 
                   {/* Status Badges */}
-                  <div className="absolute right-2 top-2 flex items-center gap-1">
+                  <div className="absolute end-2 top-2 flex items-center gap-1">
                     {isUnrevealed && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow-sm">
                         <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
-                        Mystery
+                        {t('common.mystery')}
                       </span>
                     )}
                     {isRevealedAI && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-lab-teal px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
                         <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
-                        AI
+                        {t('common.ai')}
                       </span>
                     )}
                     {specimen.questLinks.length > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-lab-indigo px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
                         <Compass className="h-2.5 w-2.5" aria-hidden="true" />
-                        Quest
+                        {t('common.quest')}
                       </span>
                     )}
                   </div>
@@ -845,7 +857,7 @@ export function FieldNotebookView({
                 <div className="flex flex-1 flex-col p-3">
                   <h2 className="truncate text-sm font-bold text-slate-900">{displayTitle}</h2>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    {formatTimestamp(specimen.createdAt)}
+                    {formatDate(specimen.createdAt) || formatTimestamp(specimen.createdAt)}
                   </p>
                   {specimen.notes.trim() && (
                     <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600">

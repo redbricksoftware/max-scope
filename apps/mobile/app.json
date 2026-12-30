@@ -8,6 +8,18 @@
     "scheme": "maxscope",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
+    "locales": {
+      "en": "./locales/en.json",
+      "zh": "./locales/zh.json",
+      "hi": "./locales/hi.json",
+      "es": "./locales/es.json",
+      "ar": "./locales/ar.json",
+      "fr": "./locales/fr.json",
+      "bn": "./locales/bn.json",
+      "pt": "./locales/pt.json",
+      "ru": "./locales/ru.json",
+      "ur": "./locales/ur.json"
+    },
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",

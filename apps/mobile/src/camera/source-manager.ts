@@ -1,3 +1,4 @@
+import { t as translateKey, type SupportedLocale } from '@max-scope/core';
 import type {
   CameraSourceKind,
   EventSubscriptionLike,
@@ -59,6 +60,7 @@ export interface CameraSourceManagerOptions {
   adapter: NativeCameraAdapter;
   preferences: PreferencesAdapter;
   platform: PlatformInfo;
+  locale?: SupportedLocale;
 }
 
 const PREF_KEYS = {
@@ -66,23 +68,7 @@ const PREF_KEYS = {
   sourceLabel: 'max-scope:preferred-camera-label'
 } as const;
 
-const PHOTO_IMPORT_SOURCE: UsbMicroscopeDevice = {
-  id: 'photo-import',
-  name: 'Photo Library Import',
-  source: 'photo-import',
-  hasPermission: true
-};
-
-const GUIDANCE_MESSAGES = {
-  iphone:
-    'iPhone does not allow apps to access raw USB UVC microscopes due to Apple platform restrictions. Use the built-in camera (including a clip-on lens) or photo import instead.',
-  ipadLegacy:
-    'USB UVC microscopes on iPad require iPadOS 17 or later. Use the built-in camera or photo import instead, or update your iPad to connect a USB-C microscope.',
-  androidNoUsbHost:
-    'This Android device does not report USB host (OTG) support for external UVC microscopes. Use the built-in camera or photo import instead.',
-  web:
-    'Direct USB UVC microscope access is unavailable in this environment. Use the built-in camera or photo import instead.'
-} as const;
+const PHOTO_IMPORT_SOURCE_ID = 'photo-import';
 
 function dedupeSources(list: UsbMicroscopeDevice[]): UsbMicroscopeDevice[] {
   const seen = new Set<string>();
@@ -125,15 +111,17 @@ export class CameraSourceManager {
   private usbSubscription: EventSubscriptionLike | null = null;
   private usbSupportChecked = false;
   private disposed = false;
+  private locale: SupportedLocale;
 
   constructor(options: CameraSourceManagerOptions) {
     this.adapter = options.adapter;
     this.preferences = options.preferences;
     this.platform = options.platform;
+    this.locale = options.locale ?? 'en';
 
     const initialGuidance = this.computePlatformGuidance(false);
     this.state = {
-      sources: [{ ...PHOTO_IMPORT_SOURCE }],
+      sources: [this.createPhotoImportSource()],
       selectedSourceId: null,
       activeSource: null,
       activeSession: null,
@@ -162,8 +150,34 @@ export class CameraSourceManager {
     };
   }
 
+  setLocale(locale: SupportedLocale): void {
+    if (this.locale === locale) {
+      return;
+    }
+    this.locale = locale;
+    const guidanceMessage = this.computePlatformGuidance(this.state.usbSupported);
+    const photoImportName = translateKey(this.locale, 'live.sourcePhotoImportName');
+    const sources = this.state.sources.map((s) =>
+      s.id === PHOTO_IMPORT_SOURCE_ID ? { ...s, name: photoImportName } : s
+    );
+    const activeSource =
+      this.state.activeSource?.id === PHOTO_IMPORT_SOURCE_ID
+        ? { ...this.state.activeSource, name: photoImportName }
+        : this.state.activeSource;
+    this.updateState({ guidanceMessage, sources, activeSource });
+  }
+
   getPlatformGuidance(): string | null {
     return this.computePlatformGuidance(this.state.usbSupported);
+  }
+
+  private createPhotoImportSource(): UsbMicroscopeDevice {
+    return {
+      id: PHOTO_IMPORT_SOURCE_ID,
+      name: translateKey(this.locale, 'live.sourcePhotoImportName'),
+      source: 'photo-import',
+      hasPermission: true
+    };
   }
 
   subscribe(listener: (state: CameraSourceState) => void): () => void {
@@ -214,7 +228,7 @@ export class CameraSourceManager {
     const sources = dedupeSources([
       ...builtIn,
       ...usbDevices,
-      ...(hasPhotoImport ? [] : [PHOTO_IMPORT_SOURCE])
+      ...(hasPhotoImport ? [] : [this.createPhotoImportSource()])
     ]);
 
     const target = this.pickPreferredOrDefaultSource(sources);
@@ -234,7 +248,7 @@ export class CameraSourceManager {
         activeSource: null,
         activeSession: null,
         status: 'no-camera',
-        errorMessage: 'No camera source available. Import a photo from your library instead.'
+        errorMessage: translateKey(this.locale, 'live.sourceNoneAvailable')
       });
       return this.getState();
     }
@@ -270,7 +284,7 @@ export class CameraSourceManager {
         activeSource: null,
         activeSession: null,
         status: 'no-camera',
-        errorMessage: 'No camera detected. Connect a USB microscope or import a photo instead.'
+        errorMessage: translateKey(this.locale, 'live.sourceNoneDetected')
       });
       return this.getState();
     }
@@ -288,7 +302,7 @@ export class CameraSourceManager {
     if (!target) {
       this.updateState({
         status: 'error',
-        errorMessage: 'Selected camera source is no longer available.'
+        errorMessage: translateKey(this.locale, 'live.sourceUnavailable')
       });
       return this.getState();
     }
@@ -401,8 +415,7 @@ export class CameraSourceManager {
           this.updateState({
             activeSession: null,
             status: 'permission-denied',
-            errorMessage:
-              'USB microscope permission was denied. Reconnect the microscope and grant USB access, or switch to the built-in camera.'
+            errorMessage: translateKey(this.locale, 'live.usbPermDenied')
           });
           return this.getState();
         }
@@ -426,8 +439,8 @@ export class CameraSourceManager {
             status: 'permission-denied',
             errorMessage:
               this.platform.platform === 'android'
-                ? 'Camera permission was denied. Enable camera access in App Info → Permissions → Camera, or use photo import instead.'
-                : 'Camera permission was denied. Enable camera access in Settings → Camera, or use photo import instead.'
+                ? translateKey(this.locale, 'live.camPermDeniedAndroid')
+                : translateKey(this.locale, 'live.camPermDeniedIos')
           });
           return this.getState();
         }
@@ -468,7 +481,10 @@ export class CameraSourceManager {
         this.updateState({
           activeSession: null,
           status: 'error',
-          errorMessage: formatErrorMessage(err, 'Unable to start selected camera source.')
+          errorMessage: formatErrorMessage(
+            err,
+            translateKey(this.locale, 'live.streamStartError')
+          )
         });
         return this.getState();
       }
@@ -549,17 +565,21 @@ export class CameraSourceManager {
   private computePlatformGuidance(usbSupported: boolean): string | null {
     if (this.platform.platform === 'ios') {
       if (!this.platform.isTablet) {
-        return GUIDANCE_MESSAGES.iphone;
+        return translateKey(this.locale, 'live.usbIphoneGuidance');
       }
       if (this.platform.osVersion !== undefined && this.platform.osVersion < 17) {
-        return GUIDANCE_MESSAGES.ipadLegacy;
+        return translateKey(this.locale, 'live.usbIpadLegacyGuidance');
       }
-      return this.usbSupportChecked && !usbSupported ? GUIDANCE_MESSAGES.ipadLegacy : null;
+      return this.usbSupportChecked && !usbSupported
+        ? translateKey(this.locale, 'live.usbIpadLegacyGuidance')
+        : null;
     }
     if (this.platform.platform === 'android') {
-      return this.usbSupportChecked && !usbSupported ? GUIDANCE_MESSAGES.androidNoUsbHost : null;
+      return this.usbSupportChecked && !usbSupported
+        ? translateKey(this.locale, 'live.usbAndroidNoHostGuidance')
+        : null;
     }
-    return GUIDANCE_MESSAGES.web;
+    return translateKey(this.locale, 'live.usbWebGuidance');
   }
 
   private async stopActiveSession(): Promise<void> {

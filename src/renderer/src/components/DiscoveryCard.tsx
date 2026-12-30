@@ -22,6 +22,7 @@ import type {
   QuestWithProgress,
   Specimen
 } from '@shared/types';
+import { useI18n } from '../i18n/I18nContext';
 
 const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z]+Error:\s*)?/;
 
@@ -48,17 +49,20 @@ export interface DiscoveryCardProps {
   onErrorClear?: () => void;
 }
 
-const CONFIDENCE_STYLES: Record<AIConfidence, { label: string; className: string }> = {
+const CONFIDENCE_STYLES: Record<
+  AIConfidence,
+  { labelKey: 'discovery.confidenceHigh' | 'discovery.confidenceMedium' | 'discovery.confidenceLow'; className: string }
+> = {
   high: {
-    label: 'High Confidence',
+    labelKey: 'discovery.confidenceHigh',
     className: 'bg-emerald-50 text-emerald-700 border-emerald-200'
   },
   medium: {
-    label: 'Good Match',
+    labelKey: 'discovery.confidenceMedium',
     className: 'bg-amber-50 text-amber-700 border-amber-200'
   },
   low: {
-    label: 'Needs Clearer View',
+    labelKey: 'discovery.confidenceLow',
     className: 'bg-rose-50 text-rose-700 border-rose-200'
   }
 };
@@ -79,6 +83,7 @@ export function DiscoveryCard({
   onReExplain,
   onErrorClear
 }: DiscoveryCardProps) {
+  const { locale, t } = useI18n();
   const [guessInput, setGuessInput] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [showOptionalGuess, setShowOptionalGuess] = useState(false);
@@ -124,13 +129,14 @@ export function DiscoveryCard({
         imageBase64: aiImageBase64 ?? '',
         mimeType: aiImageMimeType ?? specimen.mimeType,
         ageLevel,
+        locale,
         ...(opts.userGuess ? { userGuess: opts.userGuess } : {}),
         revealImmediately: opts.revealImmediately
       });
       onSpecimenUpdated(updated);
       setGuessInput('');
     } catch (err) {
-      setActionError(formatErrorMessage(err, 'Could not identify this specimen right now.'));
+      setActionError(formatErrorMessage(err, t('discovery.identifyFailed')));
     } finally {
       setSubmittingAction(false);
     }
@@ -158,7 +164,7 @@ export function DiscoveryCard({
       });
       onSpecimenUpdated(updated);
     } catch (err) {
-      setActionError(formatErrorMessage(err, 'Could not reveal the answer.'));
+      setActionError(formatErrorMessage(err, t('discovery.revealFailed')));
     } finally {
       setRevealing(false);
     }
@@ -177,11 +183,12 @@ export function DiscoveryCard({
         imageBase64: aiImageBase64 ?? '',
         mimeType: aiImageMimeType ?? specimen.mimeType,
         ageLevel,
+        locale,
         revealImmediately: true
       });
       onSpecimenUpdated(updated);
     } catch (err) {
-      setActionError(formatErrorMessage(err, 'Could not re-explain this specimen right now.'));
+      setActionError(formatErrorMessage(err, t('discovery.reExplainFailed')));
     } finally {
       setReExplaining(false);
     }
@@ -198,14 +205,15 @@ export function DiscoveryCard({
         mimeType: aiImageMimeType ?? specimen.mimeType,
         questId: activeQuestStep.questId,
         stepId: activeQuestStep.stepId,
-        ageLevel
+        ageLevel,
+        locale
       });
       setQuestFeedback({ matches: result.matches, feedback: result.feedback });
       if (result.matches && result.quest) {
         onQuestVerified?.(result.quest, specimen);
       }
     } catch (err) {
-      setActionError(formatErrorMessage(err, 'Could not check this quest step right now.'));
+      setActionError(formatErrorMessage(err, t('discovery.verifyQuestFailed')));
     } finally {
       setCheckingQuest(false);
     }
@@ -221,12 +229,13 @@ export function DiscoveryCard({
       const updated = await window.maxScope.followUpChat({
         specimenId: specimen.id,
         question: trimmed,
-        ageLevel
+        ageLevel,
+        locale
       });
       onSpecimenUpdated(updated);
       setChatInput('');
     } catch (err) {
-      setActionError(formatErrorMessage(err, 'Could not send your follow-up question.'));
+      setActionError(formatErrorMessage(err, t('discovery.chatSendFailed')));
     } finally {
       setSendingChat(false);
     }
@@ -235,8 +244,7 @@ export function DiscoveryCard({
   if (specimen.type === 'video' && !analysis) {
     return (
       <div className="rounded-xl border border-lab-border bg-slate-50 p-4 text-center text-xs text-slate-600">
-        AI Discovery works on photo captures. Take a photo or click Ask AI on Live Scope to
-        identify a specimen.
+        {t('discovery.videoNotSupported')}
       </div>
     );
   }
@@ -247,10 +255,8 @@ export function DiscoveryCard({
         <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-white text-lab-teal shadow-sm">
           <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
         </div>
-        <p className="text-sm font-bold text-slate-900">Looking closely at your specimen...</p>
-        <p className="mt-1 text-xs text-slate-600">
-          Your full-resolution photo is already saved safely in your Field Notebook.
-        </p>
+        <p className="text-sm font-bold text-slate-900">{t('discovery.identifyingTitle')}</p>
+        <p className="mt-1 text-xs text-slate-600">{t('discovery.identifyingBody')}</p>
       </div>
     );
   }
@@ -262,7 +268,7 @@ export function DiscoveryCard({
           <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="font-semibold">AI Discovery hit a snag</p>
+              <p className="font-semibold">{t('discovery.errorTitle')}</p>
               <p className="mt-0.5 break-words">{combinedError}</p>
             </div>
           </div>
@@ -273,10 +279,9 @@ export function DiscoveryCard({
             <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-500 shadow-sm">
               <WifiOff className="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 className="text-sm font-bold text-slate-900">Photo Saved Locally!</h3>
+            <h3 className="text-sm font-bold text-slate-900">{t('discovery.offlineTitle')}</h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              Your specimen is saved locally and works completely offline. Add an AI key in
-              Settings anytime to unlock instant identification and follow-up chat.
+              {t('discovery.offlineBody')}
             </p>
             <button
               type="button"
@@ -284,7 +289,7 @@ export function DiscoveryCard({
               className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-lab-indigo px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-600"
             >
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              Open Settings
+              {t('discovery.openSettings')}
             </button>
           </div>
         ) : guessFirstMode || showOptionalGuess ? (
@@ -294,16 +299,15 @@ export function DiscoveryCard({
           >
             <div className="flex items-center gap-2 text-amber-800">
               <HelpCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <h3 className="text-sm font-bold">What do you think this is?</h3>
+              <h3 className="text-sm font-bold">{t('discovery.guessHeading')}</h3>
             </div>
-            <p className="mt-1 text-xs text-amber-900/80">
-              Make a scientist&apos;s guess first, then check how close you are!
-            </p>
+            <p className="mt-1 text-xs text-amber-900/80">{t('discovery.guessBody')}</p>
             <input
               type="text"
               value={guessInput}
               onChange={(e) => setGuessInput(e.target.value)}
-              placeholder="Type your guess (e.g., leaf vein, salt cube)..."
+              placeholder={t('discovery.guessPlaceholder')}
+              maxLength={200}
               disabled={submittingAction}
               className="mt-3 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-lab-teal/20"
             />
@@ -318,7 +322,7 @@ export function DiscoveryCard({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                Submit Guess
+                {t('discovery.submitGuess')}
               </button>
               <button
                 type="button"
@@ -326,7 +330,7 @@ export function DiscoveryCard({
                 onClick={() => void runIdentify({ revealImmediately: true })}
                 className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Skip &amp; Identify
+                {t('discovery.skipAndIdentify')}
               </button>
             </div>
           </form>
@@ -335,9 +339,9 @@ export function DiscoveryCard({
             <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-white text-lab-teal shadow-sm">
               <Sparkles className="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 className="text-sm font-bold text-slate-900">Ready to Discover</h3>
+            <h3 className="text-sm font-bold text-slate-900">{t('discovery.readyTitle')}</h3>
             <p className="mt-1 text-xs text-slate-600">
-              Ask AI to identify what is in this specimen at the <span className="font-semibold">{ageLevel}</span> level.
+              {t('discovery.readyBody', { ageLevel })}
             </p>
             <div className="mt-3 flex flex-col gap-2">
               <button
@@ -351,14 +355,14 @@ export function DiscoveryCard({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                Identify Specimen
+                {t('discovery.identifySpecimen')}
               </button>
               <button
                 type="button"
                 onClick={() => setShowOptionalGuess(true)}
                 className="text-xs font-semibold text-lab-indigo hover:underline"
               >
-                Want to guess first?
+                {t('discovery.wantToGuessFirst')}
               </button>
             </div>
           </div>
@@ -382,16 +386,19 @@ export function DiscoveryCard({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
               <Sparkles className="h-3 w-3" aria-hidden="true" />
-              Mystery Specimen
+              {t('specimen.mystery')}
             </span>
             <span className="text-[11px] font-semibold text-amber-700">
-              {analysis.guessCorrect ? 'You nailed it!' : 'Keep exploring!'}
+              {analysis.guessCorrect
+                ? t('discovery.guessCorrectBadge')
+                : t('discovery.guessKeepExploring')}
             </span>
           </div>
 
           {analysis.userGuess && (
             <p className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs text-slate-700">
-              Your guess: <span className="font-semibold text-slate-900">&ldquo;{analysis.userGuess}&rdquo;</span>
+              {t('discovery.yourGuess')}{' '}
+              <span className="font-semibold text-slate-900">&ldquo;{analysis.userGuess}&rdquo;</span>
             </p>
           )}
 
@@ -412,7 +419,7 @@ export function DiscoveryCard({
             ) : (
               <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            Reveal Answer
+            {t('discovery.revealAnswer')}
           </button>
         </div>
       </div>
@@ -437,12 +444,12 @@ export function DiscoveryCard({
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-lab-teal">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            What is it?
+            {t('discovery.whatIsIt')}
           </span>
           <span
             className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${confidenceStyle.className}`}
           >
-            {confidenceStyle.label}
+            {t(confidenceStyle.labelKey)}
           </span>
         </div>
 
@@ -454,10 +461,7 @@ export function DiscoveryCard({
         {analysis.confidence === 'low' && (
           <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-700">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <p>
-              This photo looks a little blurry or far away. Try adjusting focus, adding more light,
-              or zooming in for a clearer view!
-            </p>
+            <p>{t('discovery.blurryTip')}</p>
           </div>
         )}
 
@@ -470,7 +474,9 @@ export function DiscoveryCard({
             }`}
           >
             <span className="font-bold">
-              {analysis.guessCorrect ? 'Great guess! ' : 'Your hypothesis: '}
+              {analysis.guessCorrect
+                ? t('discovery.greatGuessPrefix')
+                : t('discovery.hypothesisPrefix')}
             </span>
             {analysis.guessFeedback}
           </div>
@@ -478,23 +484,27 @@ export function DiscoveryCard({
 
         <p className="mt-2.5 text-xs leading-relaxed text-slate-700">{analysis.summary}</p>
 
-        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-[10px] text-slate-400">
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px] text-slate-400">
           <span>
-            {analysis.provider} · Depth {analysis.ageLevel}
+            {t('discovery.metaLine', { provider: analysis.provider, ageLevel: analysis.ageLevel })}
           </span>
           {hasApiKey && (
             <button
               type="button"
               disabled={reExplaining}
               onClick={() => void handleReExplain()}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-lab-indigo transition hover:bg-indigo-50 disabled:opacity-50"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
+                analysis.ageLevel !== ageLevel
+                  ? 'bg-lab-indigo text-white shadow-sm hover:bg-indigo-600'
+                  : 'border border-indigo-200 bg-indigo-50 text-lab-indigo hover:bg-indigo-100'
+              }`}
             >
               {reExplaining ? (
                 <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
               ) : (
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
               )}
-              Re-explain
+              {t('discovery.reExplainFor', { ageLevel })}
             </button>
           )}
         </div>
@@ -505,7 +515,7 @@ export function DiscoveryCard({
         <section className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
           <h4 className="flex items-center gap-1.5 text-xs font-bold text-lab-indigo">
             <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
-            Cool Facts
+            {t('discovery.coolFacts')}
           </h4>
           <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-700">
             {analysis.coolFacts.map((fact, idx) => (
@@ -523,7 +533,7 @@ export function DiscoveryCard({
         <section className="rounded-xl border border-teal-100 bg-teal-50/50 p-3">
           <h4 className="flex items-center gap-1.5 text-xs font-bold text-lab-teal">
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            Look Closer
+            {t('discovery.lookCloser')}
           </h4>
           <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-700">
             {analysis.lookCloser.map((tip, idx) => (
@@ -543,7 +553,7 @@ export function DiscoveryCard({
             <Compass className="mt-0.5 h-4 w-4 shrink-0 text-lab-amber" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-bold uppercase tracking-wide text-amber-800">
-                Active Quest · {activeQuestStep.questTitle}
+                {t('discovery.activeQuestHeader', { questTitle: activeQuestStep.questTitle })}
               </p>
               <p className="mt-0.5 text-xs text-slate-800">{activeQuestStep.stepPrompt}</p>
             </div>
@@ -560,7 +570,7 @@ export function DiscoveryCard({
             ) : (
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            Check Quest Step
+            {t('discovery.checkQuestStep')}
           </button>
 
           {questFeedback && (
@@ -572,7 +582,9 @@ export function DiscoveryCard({
               }`}
             >
               <p className="font-bold">
-                {questFeedback.matches ? 'Quest Step Verified!' : 'Almost there!'}
+                {questFeedback.matches
+                  ? t('discovery.questVerified')
+                  : t('discovery.questAlmostThere')}
               </p>
               <p className="mt-0.5">{questFeedback.feedback}</p>
             </div>
@@ -584,11 +596,11 @@ export function DiscoveryCard({
       <section className="rounded-xl border border-lab-border bg-white p-3 shadow-sm">
         <h4 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
           <MessageCircle className="h-3.5 w-3.5 text-lab-indigo" aria-hidden="true" />
-          Follow-up Chat
+          {t('discovery.followUpChat')}
         </h4>
 
         {specimen.chatHistory.length > 0 && (
-          <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pr-1">
+          <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pe-1">
             {specimen.chatHistory.map((msg) => (
               <div
                 key={msg.id}
@@ -613,13 +625,14 @@ export function DiscoveryCard({
             type="text"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Ask a follow-up question..."
+            placeholder={t('discovery.chatPlaceholder')}
+            maxLength={500}
             disabled={!hasApiKey || sendingChat}
             className="min-w-0 flex-1 rounded-lg border border-lab-border bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-indigo/20 disabled:cursor-not-allowed disabled:opacity-60"
           />
           <button
             type="submit"
-            aria-label="Send"
+            aria-label={t('common.send')}
             disabled={!hasApiKey || sendingChat || !chatInput.trim()}
             className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg bg-lab-indigo px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -628,19 +641,19 @@ export function DiscoveryCard({
             ) : (
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            Send
+            {t('common.send')}
           </button>
         </form>
 
         {!hasApiKey && (
           <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
-            <span>Add an API key to ask follow-up questions.</span>
+            <span>{t('discovery.chatOfflineNote')}</span>
             <button
               type="button"
               onClick={onOpenSettings}
               className="shrink-0 font-semibold text-lab-indigo hover:underline"
             >
-              Open Settings
+              {t('discovery.openSettings')}
             </button>
           </div>
         )}

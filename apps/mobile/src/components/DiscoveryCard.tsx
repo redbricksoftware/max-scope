@@ -14,8 +14,10 @@ import {
   type AppSettingsView,
   type ChatMessage,
   type QuestWithProgress,
-  type Specimen
+  type Specimen,
+  type TranslationKey
 } from '@max-scope/core';
+import { useI18n } from '../i18n/I18nContext';
 import {
   AlertCircle,
   CheckCircle2,
@@ -60,22 +62,22 @@ interface QuestStepFeedback {
 
 const CONFIDENCE_META: Record<
   AIConfidence,
-  { label: string; bg: string; text: string; border: string }
+  { labelKey: TranslationKey; bg: string; text: string; border: string }
 > = {
   high: {
-    label: 'High Confidence',
+    labelKey: 'discovery.confidenceHigh',
     bg: theme.colors.successLight,
     text: theme.colors.success,
     border: '#BBF7D0'
   },
   medium: {
-    label: 'Good Match',
+    labelKey: 'discovery.confidenceMedium',
     bg: theme.colors.amberLight,
     text: '#92400E',
     border: '#FDE68A'
   },
   low: {
-    label: 'Needs Clearer View',
+    labelKey: 'discovery.confidenceLow',
     bg: theme.colors.dangerLight,
     text: theme.colors.danger,
     border: '#FECACA'
@@ -142,6 +144,7 @@ export function DiscoveryCard({
   onSpecimenUpdated,
   onQuestVerified
 }: DiscoveryCardProps) {
+  const { t } = useI18n();
   const [guessInput, setGuessInput] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [showOptionalGuess, setShowOptionalGuess] = useState(false);
@@ -230,24 +233,26 @@ export function DiscoveryCard({
         imageBase64,
         mimeType: targetMimeType,
         ageLevel: settings.ageLevel,
+        locale: settings.language,
         ...(opts.userGuess ? { userGuess: opts.userGuess } : {})
       });
 
+      const revealed = opts.revealImmediately || !opts.userGuess || Boolean(response.guessCorrect);
       const aiAnalysis = buildAIAnalysisFromResponse({
         provider: settings.activeProvider,
         model,
         ageLevel: settings.ageLevel,
+        language: settings.language,
         response,
         userGuess: opts.userGuess,
-        revealed: opts.revealImmediately
+        revealed
       });
 
       const fresh = await storage.getSpecimen(targetId);
       if (!fresh) {
         return;
       }
-      const nextTitle =
-        opts.revealImmediately && !fresh.title.trim() ? aiAnalysis.title : undefined;
+      const nextTitle = revealed && !fresh.title.trim() ? aiAnalysis.title : undefined;
       const updated = await storage.updateSpecimen(targetId, {
         aiAnalysis,
         ...(nextTitle ? { title: nextTitle } : {})
@@ -258,10 +263,7 @@ export function DiscoveryCard({
       }
     } catch (err) {
       if (mountedRef.current && activeSpecimenIdRef.current === targetId) {
-        setSpecimenError(
-          targetId,
-          formatMobileError(err, 'Could not identify this specimen right now.')
-        );
+        setSpecimenError(targetId, formatMobileError(err, t('discovery.identifyFailed')));
       }
     } finally {
       identifyingInFlightRef.current.delete(targetId);
@@ -309,10 +311,7 @@ export function DiscoveryCard({
       onSpecimenUpdated(updated);
     } catch (err) {
       if (mountedRef.current && activeSpecimenIdRef.current === targetId) {
-        setSpecimenError(
-          targetId,
-          formatMobileError(err, 'Could not reveal the answer right now.')
-        );
+        setSpecimenError(targetId, formatMobileError(err, t('discovery.revealFailed')));
       }
     } finally {
       revealingInFlightRef.current.delete(targetId);
@@ -353,7 +352,8 @@ export function DiscoveryCard({
         mimeType: targetSpecimen.mimeType,
         questTitle: targetQuestStep.questTitle,
         stepPrompt: targetQuestStep.stepPrompt,
-        ageLevel: settings.ageLevel
+        ageLevel: settings.ageLevel,
+        locale: settings.language
       });
 
       if (mountedRef.current) {
@@ -375,10 +375,7 @@ export function DiscoveryCard({
       }
     } catch (err) {
       if (mountedRef.current && activeSpecimenIdRef.current === targetId) {
-        setSpecimenError(
-          targetId,
-          formatMobileError(err, 'Could not check this quest step right now.')
-        );
+        setSpecimenError(targetId, formatMobileError(err, t('discovery.verifyQuestFailed')));
       }
     } finally {
       checkingQuestInFlightRef.current.delete(targetId);
@@ -418,7 +415,8 @@ export function DiscoveryCard({
         analysisSummary: targetAnalysis.summary,
         history: baseHistory,
         question: trimmed,
-        ageLevel: settings.ageLevel
+        ageLevel: settings.ageLevel,
+        locale: settings.language
       });
 
       const fresh = await storage.getSpecimen(targetId);
@@ -439,10 +437,7 @@ export function DiscoveryCard({
       }
     } catch (err) {
       if (mountedRef.current && activeSpecimenIdRef.current === targetId) {
-        setSpecimenError(
-          targetId,
-          formatMobileError(err, 'Could not send your follow-up question.')
-        );
+        setSpecimenError(targetId, formatMobileError(err, t('discovery.chatSendFailed')));
       }
     } finally {
       sendingChatInFlightRef.current.delete(targetId);
@@ -455,10 +450,7 @@ export function DiscoveryCard({
   if (specimen.type === 'video' && !analysis) {
     return (
       <View style={styles.infoCard}>
-        <Text style={styles.infoBody}>
-          AI Discovery works on photo captures. Capture a photo in Live Scope to identify a
-          specimen.
-        </Text>
+        <Text style={styles.infoBody}>{t('discovery.videoNotSupported')}</Text>
       </View>
     );
   }
@@ -467,10 +459,8 @@ export function DiscoveryCard({
     return (
       <View style={styles.loadingCard}>
         <ActivityIndicator size="large" color={theme.colors.teal} />
-        <Text style={styles.loadingTitle}>Looking closely at your specimen...</Text>
-        <Text style={styles.loadingBody}>
-          Your photo is already saved safely in your Field Notebook.
-        </Text>
+        <Text style={styles.loadingTitle}>{t('discovery.identifyingTitle')}</Text>
+        <Text style={styles.loadingBody}>{t('discovery.identifyingBody')}</Text>
       </View>
     );
   }
@@ -490,35 +480,31 @@ export function DiscoveryCard({
             <View style={styles.iconCircle}>
               <WifiOff size={22} color={theme.colors.textSecondary} />
             </View>
-            <Text style={styles.cardHeading}>Saved Locally &amp; Offline</Text>
-            <Text style={styles.cardBodyCenter}>
-              Add an AI API key in Settings whenever you want instant identification and follow-up
-              questions.
-            </Text>
+            <Text style={styles.cardHeading}>{t('discovery.offlineTitle')}</Text>
+            <Text style={styles.cardBodyCenter}>{t('discovery.offlineBody')}</Text>
             <TouchableOpacity
               style={styles.indigoButton}
               onPress={onOpenSettings}
               accessibilityRole="button"
             >
               <Settings size={18} color="#FFFFFF" />
-              <Text style={styles.primaryButtonText}>Open Settings</Text>
+              <Text style={styles.primaryButtonText}>{t('discovery.openSettings')}</Text>
             </TouchableOpacity>
           </View>
         ) : guessFirstMode || showOptionalGuess ? (
           <View style={styles.guessCard}>
             <View style={styles.inlineRow}>
               <HelpCircle size={20} color="#92400E" />
-              <Text style={styles.guessTitle}>What do you think this is?</Text>
+              <Text style={styles.guessTitle}>{t('discovery.guessHeading')}</Text>
             </View>
-            <Text style={styles.guessSubtitle}>
-              Make a scientist&apos;s guess first, then check how close you are!
-            </Text>
+            <Text style={styles.guessSubtitle}>{t('discovery.guessBody')}</Text>
             <TextInput
               style={styles.textInput}
               value={guessInput}
               onChangeText={setGuessInput}
-              placeholder="Type your guess (e.g., leaf vein, salt cube)..."
+              placeholder={t('discovery.guessPlaceholder')}
               placeholderTextColor={theme.colors.textMuted}
+              maxLength={200}
               editable={!isIdentifying}
               returnKeyType="send"
               onSubmitEditing={handleGuessSubmit}
@@ -535,7 +521,7 @@ export function DiscoveryCard({
                 accessibilityRole="button"
               >
                 <Sparkles size={18} color="#FFFFFF" />
-                <Text style={styles.primaryButtonText}>Submit Guess</Text>
+                <Text style={styles.primaryButtonText}>{t('discovery.submitGuess')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.secondaryButton}
@@ -543,7 +529,7 @@ export function DiscoveryCard({
                 onPress={() => void runIdentify({ revealImmediately: true })}
                 accessibilityRole="button"
               >
-                <Text style={styles.secondaryButtonText}>Skip &amp; Identify</Text>
+                <Text style={styles.secondaryButtonText}>{t('discovery.skipAndIdentify')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -552,9 +538,9 @@ export function DiscoveryCard({
             <View style={styles.iconCircle}>
               <Sparkles size={22} color={theme.colors.tealDark} />
             </View>
-            <Text style={styles.cardHeading}>Ready to Discover</Text>
+            <Text style={styles.cardHeading}>{t('discovery.readyTitle')}</Text>
             <Text style={styles.cardBodyCenter}>
-              Ask AI to identify this specimen tailored for ages {settings.ageLevel}.
+              {t('discovery.readyBody', { ageLevel: settings.ageLevel })}
             </Text>
             <TouchableOpacity
               style={[styles.tealButton, styles.fullWidth]}
@@ -562,14 +548,14 @@ export function DiscoveryCard({
               accessibilityRole="button"
             >
               <Sparkles size={18} color="#FFFFFF" />
-              <Text style={styles.primaryButtonText}>Identify Specimen</Text>
+              <Text style={styles.primaryButtonText}>{t('discovery.identifySpecimen')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.linkButton}
               onPress={() => setShowOptionalGuess(true)}
               accessibilityRole="button"
             >
-              <Text style={styles.linkButtonText}>Want to guess first?</Text>
+              <Text style={styles.linkButtonText}>{t('discovery.wantToGuessFirst')}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -593,17 +579,19 @@ export function DiscoveryCard({
           <View style={styles.mysteryHeader}>
             <View style={styles.mysteryBadge}>
               <Sparkles size={14} color="#92400E" />
-              <Text style={styles.mysteryBadgeText}>Mystery Specimen</Text>
+              <Text style={styles.mysteryBadgeText}>{t('specimen.mystery')}</Text>
             </View>
             <Text style={styles.mysteryStatus}>
-              {analysis.guessCorrect ? 'You nailed it!' : 'Keep exploring!'}
+              {analysis.guessCorrect
+                ? t('discovery.guessCorrectBadge')
+                : t('discovery.guessKeepExploring')}
             </Text>
           </View>
 
           {analysis.userGuess ? (
             <View style={styles.guessQuoteBox}>
               <Text style={styles.guessQuoteText}>
-                Your guess:{' '}
+                {t('discovery.yourGuess')}{' '}
                 <Text style={styles.guessQuoteBold}>&ldquo;{analysis.userGuess}&rdquo;</Text>
               </Text>
             </View>
@@ -624,7 +612,7 @@ export function DiscoveryCard({
             ) : (
               <Eye size={18} color="#FFFFFF" />
             )}
-            <Text style={styles.primaryButtonText}>Reveal Answer</Text>
+            <Text style={styles.primaryButtonText}>{t('discovery.revealAnswer')}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -646,7 +634,7 @@ export function DiscoveryCard({
       <View style={styles.analysisCard}>
         <View style={styles.analysisHeader}>
           <View style={styles.analysisTitleWrap}>
-            <Text style={styles.whatIsItLabel}>What is it?</Text>
+            <Text style={styles.whatIsItLabel}>{t('discovery.whatIsIt')}</Text>
             <Text style={styles.analysisTitle}>{analysis.title}</Text>
             {analysis.identification ? (
               <Text style={styles.analysisIdentification}>{analysis.identification}</Text>
@@ -662,7 +650,7 @@ export function DiscoveryCard({
             ]}
           >
             <Text style={[styles.confidenceText, { color: confidenceMeta.text }]}>
-              {confidenceMeta.label}
+              {t(confidenceMeta.labelKey)}
             </Text>
           </View>
         </View>
@@ -670,10 +658,7 @@ export function DiscoveryCard({
         {analysis.confidence === 'low' ? (
           <View style={styles.tipBanner}>
             <AlertCircle size={16} color={theme.colors.danger} />
-            <Text style={styles.tipBannerText}>
-              This photo looks a little blurry or far away. Try adjusting focus, adding more light,
-              or zooming closer for a clearer view.
-            </Text>
+            <Text style={styles.tipBannerText}>{t('discovery.blurryTip')}</Text>
           </View>
         ) : null}
 
@@ -686,7 +671,9 @@ export function DiscoveryCard({
           >
             <Text style={styles.hypothesisText}>
               <Text style={styles.hypothesisBold}>
-                {analysis.guessCorrect ? 'Great guess! ' : 'Your hypothesis: '}
+                {analysis.guessCorrect
+                  ? t('discovery.greatGuessPrefix')
+                  : t('discovery.hypothesisPrefix')}
               </Text>
               {analysis.guessFeedback}
             </Text>
@@ -697,7 +684,7 @@ export function DiscoveryCard({
 
         <View style={styles.metaRow}>
           <Text style={styles.metaText}>
-            {analysis.provider} • Ages {analysis.ageLevel}
+            {t('discovery.metaLine', { provider: analysis.provider, ageLevel: analysis.ageLevel })}
           </Text>
           {hasApiKey && specimen.type === 'photo' ? (
             <TouchableOpacity
@@ -720,7 +707,7 @@ export function DiscoveryCard({
                     : styles.reExplainOutlineText
                 }
               >
-                Re-explain for {settings.ageLevel}
+                {t('discovery.reExplainFor', { ageLevel: settings.ageLevel })}
               </Text>
             </TouchableOpacity>
           ) : null}
@@ -731,7 +718,7 @@ export function DiscoveryCard({
         <View style={styles.factsCard}>
           <View style={styles.inlineRow}>
             <Lightbulb size={18} color={theme.colors.indigo} />
-            <Text style={styles.factsTitle}>Cool Facts</Text>
+            <Text style={styles.factsTitle}>{t('discovery.coolFacts')}</Text>
           </View>
           {analysis.coolFacts.map((fact, idx) => (
             <Text key={`${idx}-${fact.slice(0, 12)}`} style={styles.bulletText}>
@@ -745,7 +732,7 @@ export function DiscoveryCard({
         <View style={styles.lookCloserCard}>
           <View style={styles.inlineRow}>
             <Search size={18} color={theme.colors.tealDark} />
-            <Text style={styles.lookCloserTitle}>Look Closer</Text>
+            <Text style={styles.lookCloserTitle}>{t('discovery.lookCloser')}</Text>
           </View>
           {analysis.lookCloser.map((tip, idx) => (
             <Text key={`${idx}-${tip.slice(0, 12)}`} style={styles.bulletText}>
@@ -760,7 +747,7 @@ export function DiscoveryCard({
           <View style={styles.inlineRow}>
             <Compass size={18} color="#92400E" />
             <Text style={styles.questTitle} numberOfLines={1}>
-              Active Quest • {activeQuestStep.questTitle}
+              {t('discovery.activeQuestHeader', { questTitle: activeQuestStep.questTitle })}
             </Text>
           </View>
           <Text style={styles.questPrompt}>{activeQuestStep.stepPrompt}</Text>
@@ -778,7 +765,7 @@ export function DiscoveryCard({
             ) : (
               <CheckCircle2 size={18} color={theme.colors.slate} />
             )}
-            <Text style={styles.amberButtonText}>Check Quest Step</Text>
+            <Text style={styles.amberButtonText}>{t('discovery.checkQuestStep')}</Text>
           </TouchableOpacity>
           {questFeedback ? (
             <View
@@ -788,7 +775,9 @@ export function DiscoveryCard({
               ]}
             >
               <Text style={styles.questFeedbackTitle}>
-                {questFeedback.matches ? 'Quest Step Verified!' : 'Almost there!'}
+                {questFeedback.matches
+                  ? t('discovery.questVerified')
+                  : t('discovery.questAlmostThere')}
               </Text>
               <Text style={styles.questFeedbackBody}>{questFeedback.feedback}</Text>
             </View>
@@ -799,7 +788,7 @@ export function DiscoveryCard({
       <View style={styles.chatCard}>
         <View style={styles.inlineRow}>
           <MessageCircle size={18} color={theme.colors.indigo} />
-          <Text style={styles.chatTitle}>Follow-up Questions</Text>
+          <Text style={styles.chatTitle}>{t('discovery.followUpChat')}</Text>
         </View>
 
         {specimen.chatHistory.length > 0 ? (
@@ -828,7 +817,7 @@ export function DiscoveryCard({
               style={[styles.textInput, styles.chatInput]}
               value={chatInput}
               onChangeText={setChatInput}
-              placeholder="Ask a follow-up question..."
+              placeholder={t('discovery.chatPlaceholder')}
               placeholderTextColor={theme.colors.textMuted}
               editable={!isSendingChat}
               returnKeyType="send"
@@ -842,7 +831,7 @@ export function DiscoveryCard({
               disabled={!chatInput.trim() || isSendingChat}
               onPress={() => void handleChatSubmit()}
               accessibilityRole="button"
-              accessibilityLabel="Send follow-up question"
+              accessibilityLabel={t('common.send')}
             >
               {isSendingChat ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
@@ -853,7 +842,7 @@ export function DiscoveryCard({
           </View>
         ) : (
           <View style={styles.offlineChatBar}>
-            <Text style={styles.offlineChatText}>Add an API key to ask follow-up questions.</Text>
+            <Text style={styles.offlineChatText}>{t('discovery.chatOfflineNote')}</Text>
             <TouchableOpacity
               style={styles.linkButton}
               onPress={onOpenSettings}

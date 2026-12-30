@@ -19,8 +19,10 @@ import {
   type AIConfidence,
   type ActiveQuestStepRef,
   type AgeLevel,
-  type Specimen
+  type Specimen,
+  type TranslationKey
 } from '@max-scope/core';
+import { useI18n } from '../i18n/I18nContext';
 import {
   AlertCircle,
   CheckCircle2,
@@ -69,22 +71,22 @@ export interface DiscoveryBottomSheetProps {
 
 const CONFIDENCE_META: Record<
   AIConfidence,
-  { label: string; bg: string; text: string; border: string }
+  { labelKey: TranslationKey; bg: string; text: string; border: string }
 > = {
   high: {
-    label: 'High Confidence',
+    labelKey: 'discovery.confidenceHigh',
     bg: theme.colors.successLight,
     text: theme.colors.success,
     border: '#BBF7D0'
   },
   medium: {
-    label: 'Good Match',
+    labelKey: 'discovery.confidenceMedium',
     bg: theme.colors.amberLight,
     text: '#92400E',
     border: '#FDE68A'
   },
   low: {
-    label: 'Needs Clearer View',
+    labelKey: 'discovery.confidenceLow',
     bg: theme.colors.dangerLight,
     text: theme.colors.danger,
     border: '#FECACA'
@@ -115,6 +117,7 @@ export function DiscoveryBottomSheet({
   onOpenInNotebook,
   onClearError
 }: DiscoveryBottomSheetProps) {
+  const { locale, isRTL, t } = useI18n();
   const insets = useSafeAreaInsets();
   const [guessInput, setGuessInput] = useState('');
   const [showGuessForm, setShowGuessForm] = useState(false);
@@ -132,7 +135,7 @@ export function DiscoveryBottomSheet({
 
   const analysis = specimen.aiAnalysis;
   const spoilerLocked = isSpecimenSpoilerLocked(specimen);
-  const headerTitle = getSpecimenDisplayTitle(specimen);
+  const headerTitle = getSpecimenDisplayTitle(specimen, locale);
   const confidenceMeta = analysis
     ? (CONFIDENCE_META[analysis.confidence] ?? CONFIDENCE_META.medium)
     : CONFIDENCE_META.medium;
@@ -182,10 +185,18 @@ export function DiscoveryBottomSheet({
         <Pressable
           style={styles.backdropDismiss}
           onPress={onClose}
-          accessibilityLabel="Close discovery sheet"
+          accessibilityLabel={t('discovery.closeSheet')}
         />
 
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, theme.spacing.md) }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              paddingBottom: Math.max(insets.bottom, theme.spacing.md),
+              direction: isRTL ? 'rtl' : 'ltr'
+            }
+          ]}
+        >
           <View style={styles.handle} />
 
           <View style={styles.header}>
@@ -193,13 +204,13 @@ export function DiscoveryBottomSheet({
               <Text style={styles.headerTitle} numberOfLines={1}>
                 {headerTitle}
               </Text>
-              <Text style={styles.headerSubtitle}>Saved safely to Field Notebook</Text>
+              <Text style={styles.headerSubtitle}>{t('discovery.sheetTitle')}</Text>
             </View>
             <TouchableOpacity
               style={styles.closeButton}
               onPress={onClose}
               accessibilityRole="button"
-              accessibilityLabel="Close discovery sheet"
+              accessibilityLabel={t('discovery.closeSheet')}
             >
               <X size={22} color={theme.colors.slate} />
             </TouchableOpacity>
@@ -228,19 +239,14 @@ export function DiscoveryBottomSheet({
 
             {specimen.type === 'video' && !analysis ? (
               <View style={styles.infoCard}>
-                <Text style={styles.cardHeading}>Video Saved!</Text>
-                <Text style={styles.cardBody}>
-                  AI Discovery works on photo captures. Switch to Photo mode or tap Ask AI on Live
-                  Scope to identify a specimen.
-                </Text>
+                <Text style={styles.cardHeading}>{t('live.videoSaved')}</Text>
+                <Text style={styles.cardBody}>{t('discovery.videoNotSupported')}</Text>
               </View>
             ) : isIdentifying ? (
               <View style={styles.loadingCard}>
                 <ActivityIndicator size="large" color={theme.colors.teal} />
-                <Text style={styles.loadingTitle}>Looking closely at your specimen...</Text>
-                <Text style={styles.loadingBody}>
-                  Your photo is already saved offline in your Field Notebook.
-                </Text>
+                <Text style={styles.loadingTitle}>{t('discovery.identifyingTitle')}</Text>
+                <Text style={styles.loadingBody}>{t('discovery.identifyingBody')}</Text>
               </View>
             ) : !analysis ? (
               !hasApiKey ? (
@@ -248,35 +254,31 @@ export function DiscoveryBottomSheet({
                   <View style={styles.roundIcon}>
                     <WifiOff size={24} color={theme.colors.textSecondary} />
                   </View>
-                  <Text style={styles.cardHeading}>Photo Saved Locally!</Text>
-                  <Text style={styles.cardBodyCenter}>
-                    Max-Scope works 100% offline. Add an AI API key in Settings whenever you want
-                    instant identification and follow-up chat.
-                  </Text>
+                  <Text style={styles.cardHeading}>{t('discovery.offlineTitle')}</Text>
+                  <Text style={styles.cardBodyCenter}>{t('discovery.offlineBody')}</Text>
                   <TouchableOpacity
                     style={styles.indigoButton}
                     onPress={onOpenSettings}
                     accessibilityRole="button"
                   >
                     <Settings size={18} color="#FFFFFF" />
-                    <Text style={styles.primaryButtonText}>Open Settings</Text>
+                    <Text style={styles.primaryButtonText}>{t('discovery.openSettings')}</Text>
                   </TouchableOpacity>
                 </View>
               ) : showGuessForm ? (
                 <View style={styles.guessCard}>
                   <View style={styles.inlineRow}>
                     <HelpCircle size={20} color="#92400E" />
-                    <Text style={styles.guessTitle}>What do you think this is?</Text>
+                    <Text style={styles.guessTitle}>{t('discovery.guessHeading')}</Text>
                   </View>
-                  <Text style={styles.guessSubtitle}>
-                    Make a scientist&apos;s guess first, then check how close you are!
-                  </Text>
+                  <Text style={styles.guessSubtitle}>{t('discovery.guessBody')}</Text>
                   <TextInput
                     style={styles.textInput}
                     value={guessInput}
                     onChangeText={setGuessInput}
-                    placeholder="Type your guess (e.g., leaf vein, salt cube)..."
+                    placeholder={t('discovery.guessPlaceholder')}
                     placeholderTextColor={theme.colors.textMuted}
+                    maxLength={200}
                     editable={!isIdentifying}
                     returnKeyType="send"
                     onSubmitEditing={handleGuessSubmit}
@@ -293,7 +295,7 @@ export function DiscoveryBottomSheet({
                       accessibilityRole="button"
                     >
                       <Sparkles size={18} color="#FFFFFF" />
-                      <Text style={styles.primaryButtonText}>Submit Guess</Text>
+                      <Text style={styles.primaryButtonText}>{t('discovery.submitGuess')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.secondaryButton}
@@ -301,7 +303,9 @@ export function DiscoveryBottomSheet({
                       onPress={handleDirectIdentify}
                       accessibilityRole="button"
                     >
-                      <Text style={styles.secondaryButtonText}>Skip &amp; Identify</Text>
+                      <Text style={styles.secondaryButtonText}>
+                        {t('discovery.skipAndIdentify')}
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -310,9 +314,9 @@ export function DiscoveryBottomSheet({
                   <View style={styles.roundIconTeal}>
                     <Sparkles size={24} color={theme.colors.tealDark} />
                   </View>
-                  <Text style={styles.cardHeading}>Ready to Discover</Text>
+                  <Text style={styles.cardHeading}>{t('discovery.readyTitle')}</Text>
                   <Text style={styles.cardBodyCenter}>
-                    Identify this specimen tailored for ages {ageLevel}.
+                    {t('discovery.readyBody', { ageLevel })}
                   </Text>
                   <TouchableOpacity
                     style={[styles.tealButton, styles.fullWidthButton]}
@@ -321,14 +325,16 @@ export function DiscoveryBottomSheet({
                     accessibilityRole="button"
                   >
                     <Sparkles size={18} color="#FFFFFF" />
-                    <Text style={styles.primaryButtonText}>Identify Specimen</Text>
+                    <Text style={styles.primaryButtonText}>
+                      {t('discovery.identifySpecimen')}
+                    </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.linkButton}
                     onPress={() => setShowGuessForm(true)}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.linkButtonText}>Want to guess first?</Text>
+                    <Text style={styles.linkButtonText}>{t('discovery.wantToGuessFirst')}</Text>
                   </TouchableOpacity>
                 </View>
               )
@@ -338,17 +344,19 @@ export function DiscoveryBottomSheet({
                 <View style={styles.mysteryHeader}>
                   <View style={styles.mysteryBadge}>
                     <Sparkles size={14} color="#92400E" />
-                    <Text style={styles.mysteryBadgeText}>Mystery Specimen</Text>
+                    <Text style={styles.mysteryBadgeText}>{t('specimen.mystery')}</Text>
                   </View>
                   <Text style={styles.mysteryStatus}>
-                    {analysis.guessCorrect ? 'You nailed it!' : 'Keep exploring!'}
+                    {analysis.guessCorrect
+                      ? t('discovery.guessCorrectBadge')
+                      : t('discovery.guessKeepExploring')}
                   </Text>
                 </View>
 
                 {analysis.userGuess ? (
                   <View style={styles.guessQuoteBox}>
                     <Text style={styles.guessQuoteText}>
-                      Your guess:{' '}
+                      {t('discovery.yourGuess')}{' '}
                       <Text style={styles.guessQuoteBold}>&ldquo;{analysis.userGuess}&rdquo;</Text>
                     </Text>
                   </View>
@@ -364,7 +372,7 @@ export function DiscoveryBottomSheet({
                   accessibilityRole="button"
                 >
                   <Eye size={18} color="#FFFFFF" />
-                  <Text style={styles.primaryButtonText}>Reveal Answer</Text>
+                  <Text style={styles.primaryButtonText}>{t('discovery.revealAnswer')}</Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -386,7 +394,7 @@ export function DiscoveryBottomSheet({
                     ]}
                   >
                     <Text style={[styles.confidenceText, { color: confidenceMeta.text }]}>
-                      {confidenceMeta.label}
+                      {t(confidenceMeta.labelKey)}
                     </Text>
                   </View>
                 </View>
@@ -397,7 +405,7 @@ export function DiscoveryBottomSheet({
                   <View style={styles.subCard}>
                     <View style={styles.inlineRow}>
                       <Lightbulb size={18} color={theme.colors.amber} />
-                      <Text style={styles.subCardTitle}>Cool Facts</Text>
+                      <Text style={styles.subCardTitle}>{t('discovery.coolFacts')}</Text>
                     </View>
                     {analysis.coolFacts.map((fact, index) => (
                       <Text key={`${index}-${fact.slice(0, 12)}`} style={styles.bulletText}>
@@ -411,7 +419,7 @@ export function DiscoveryBottomSheet({
                   <View style={styles.subCard}>
                     <View style={styles.inlineRow}>
                       <Search size={18} color={theme.colors.teal} />
-                      <Text style={styles.subCardTitle}>Look Closer</Text>
+                      <Text style={styles.subCardTitle}>{t('discovery.lookCloser')}</Text>
                     </View>
                     {analysis.lookCloser.map((tip, index) => (
                       <Text key={`${index}-${tip.slice(0, 12)}`} style={styles.bulletText}>
@@ -429,7 +437,9 @@ export function DiscoveryBottomSheet({
                     accessibilityRole="button"
                   >
                     <RefreshCw size={16} color={theme.colors.slate} />
-                    <Text style={styles.secondaryButtonText}>Re-explain for ages {ageLevel}</Text>
+                    <Text style={styles.secondaryButtonText}>
+                      {t('discovery.reExplainFor', { ageLevel })}
+                    </Text>
                   </TouchableOpacity>
                 ) : null}
 
@@ -437,7 +447,7 @@ export function DiscoveryBottomSheet({
                   <View style={styles.chatSection}>
                     <View style={styles.inlineRow}>
                       <MessageCircle size={18} color={theme.colors.indigo} />
-                      <Text style={styles.subCardTitle}>Ask a Follow-up Question</Text>
+                      <Text style={styles.subCardTitle}>{t('discovery.followUpChat')}</Text>
                     </View>
 
                     {specimen.chatHistory.map((msg) => (
@@ -464,8 +474,9 @@ export function DiscoveryBottomSheet({
                         style={[styles.textInput, styles.chatInput]}
                         value={chatInput}
                         onChangeText={setChatInput}
-                        placeholder="Why does it look like that?"
+                        placeholder={t('discovery.chatPlaceholder')}
                         placeholderTextColor={theme.colors.textMuted}
+                        maxLength={500}
                         editable={!isSendingChat}
                         returnKeyType="send"
                         onSubmitEditing={() => void handleChatSubmit()}
@@ -478,7 +489,7 @@ export function DiscoveryBottomSheet({
                         disabled={!chatInput.trim() || isSendingChat}
                         onPress={() => void handleChatSubmit()}
                         accessibilityRole="button"
-                        accessibilityLabel="Send follow-up question"
+                        accessibilityLabel={t('common.send')}
                       >
                         {isSendingChat ? (
                           <ActivityIndicator size="small" color="#FFFFFF" />
@@ -496,7 +507,9 @@ export function DiscoveryBottomSheet({
               <View style={styles.questCard}>
                 <View style={styles.inlineRow}>
                   <Compass size={18} color={theme.colors.indigo} />
-                  <Text style={styles.questCardTitle}>Active Quest: {activeQuestStep.questTitle}</Text>
+                  <Text style={styles.questCardTitle}>
+                    {t('discovery.activeQuestHeader', { questTitle: activeQuestStep.questTitle })}
+                  </Text>
                 </View>
                 <Text style={styles.questPrompt}>{activeQuestStep.stepPrompt}</Text>
                 <TouchableOpacity
@@ -510,7 +523,7 @@ export function DiscoveryBottomSheet({
                   ) : (
                     <CheckCircle2 size={18} color="#FFFFFF" />
                   )}
-                  <Text style={styles.primaryButtonText}>Check Quest Step</Text>
+                  <Text style={styles.primaryButtonText}>{t('discovery.checkQuestStep')}</Text>
                 </TouchableOpacity>
                 {questFeedback ? (
                   <View
@@ -534,7 +547,7 @@ export function DiscoveryBottomSheet({
                 }}
                 accessibilityRole="button"
               >
-                <Text style={styles.notebookButtonText}>Open in Field Notebook</Text>
+                <Text style={styles.notebookButtonText}>{t('discovery.openInNotebook')}</Text>
               </TouchableOpacity>
             ) : null}
           </ScrollView>

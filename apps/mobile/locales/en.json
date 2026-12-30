@@ -1,0 +1,6 @@
+{
+  "NSCameraUsageDescription": "Max-Scope uses the camera so you can view specimens and capture photos or videos in your Field Notebook.",
+  "NSPhotoLibraryUsageDescription": "Max-Scope accesses your photo library so you can import specimen images and save captures.",
+  "NSPhotoLibraryAddUsageDescription": "Max-Scope saves captured specimen photos and videos to your photo library when you export them.",
+  "NSMicrophoneUsageDescription": "Max-Scope uses the microphone when you record specimen videos with sound."
+}

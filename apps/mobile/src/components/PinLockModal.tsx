@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertTriangle, Delete, Lock, Unlock, X } from 'lucide-react-native';
+import { useI18n } from '../i18n/I18nContext';
 import {
   formatSettingsError,
   sanitizePinInput,
@@ -43,6 +44,7 @@ export function PinLockModal({
   onResetPinAndClearKeys,
   onClose
 }: PinLockModalProps) {
+  const { locale, isRTL, t } = useI18n();
   const insets = useSafeAreaInsets();
   const [pinEntry, setPinEntry] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -88,9 +90,9 @@ export function PinLockModal({
     if (verifying || resetting) {
       return;
     }
-    const validation = validatePinEntry(pinEntry);
+    const validation = validatePinEntry(pinEntry, locale);
     if (!validation.valid) {
-      setPinError(validation.error ?? 'Please enter your 4-digit PIN.');
+      setPinError(validation.error ?? t('settings.pinDigitError'));
       return;
     }
     setPinError(null);
@@ -98,14 +100,14 @@ export function PinLockModal({
     try {
       const ok = await onUnlock(pinEntry);
       if (!ok) {
-        setPinError('Incorrect PIN. Please try again.');
+        setPinError(t('settings.pinIncorrect'));
         setPinEntry('');
         return;
       }
       setPinEntry('');
       setShowResetConfirm(false);
     } catch (err) {
-      setPinError(formatSettingsError(err, 'Could not verify PIN.'));
+      setPinError(formatSettingsError(err, t('settings.pinVerifyError')));
       setPinEntry('');
     } finally {
       setVerifying(false);
@@ -123,7 +125,7 @@ export function PinLockModal({
       setPinEntry('');
       setShowResetConfirm(false);
     } catch (err) {
-      setPinError(formatSettingsError(err, 'Failed to reset PIN and clear saved keys.'));
+      setPinError(formatSettingsError(err, t('settings.resetPinError')));
     } finally {
       setResetting(false);
     }
@@ -147,7 +149,8 @@ export function PinLockModal({
             paddingTop: insets.top,
             paddingBottom: insets.bottom,
             paddingLeft: insets.left,
-            paddingRight: insets.right
+            paddingRight: insets.right,
+            direction: isRTL ? 'rtl' : 'ltr'
           }
         ]}
       >
@@ -157,8 +160,8 @@ export function PinLockModal({
               <Lock size={20} color="#B45309" />
             </View>
             <View>
-              <Text style={styles.headerTitle}>Parent / Teacher Lock</Text>
-              <Text style={styles.headerSubtitle}>Enter your 4-digit PIN to open Settings</Text>
+              <Text style={styles.headerTitle}>{t('settings.pinLockHeading')}</Text>
+              <Text style={styles.headerSubtitle}>{t('pin.unlockSubtitle')}</Text>
             </View>
           </View>
           {onClose ? (
@@ -171,7 +174,7 @@ export function PinLockModal({
                 }
               }}
               accessibilityRole="button"
-              accessibilityLabel="Cancel and leave Settings"
+              accessibilityLabel={t('settings.closeAria')}
             >
               <X size={22} color={theme.colors.slate} />
             </TouchableOpacity>
@@ -191,10 +194,8 @@ export function PinLockModal({
           <View style={styles.iconCircle}>
             <Lock size={30} color="#B45309" />
           </View>
-          <Text style={styles.title}>Enter 4-Digit PIN</Text>
-          <Text style={styles.subtitle}>
-            API keys, model settings, and Parent Lock controls are protected.
-          </Text>
+          <Text style={styles.title}>{t('pin.enterTitle')}</Text>
+          <Text style={styles.subtitle}>{t('settings.pinLockDescription')}</Text>
 
           {/* Masked PIN Indicators */}
           <View
@@ -226,9 +227,9 @@ export function PinLockModal({
                         onPress={handleClear}
                         disabled={verifying || resetting}
                         accessibilityRole="button"
-                        accessibilityLabel="Clear PIN"
+                        accessibilityLabel={t('pin.clearAria')}
                       >
-                        <Text style={styles.keypadActionText}>Clear</Text>
+                        <Text style={styles.keypadActionText}>{t('common.clear')}</Text>
                       </TouchableOpacity>
                     );
                   }
@@ -240,7 +241,7 @@ export function PinLockModal({
                         onPress={handleBackspace}
                         disabled={verifying || resetting}
                         accessibilityRole="button"
-                        accessibilityLabel="Backspace"
+                        accessibilityLabel={t('pin.backspaceAria')}
                       >
                         <Delete size={22} color={theme.colors.slate} />
                       </TouchableOpacity>
@@ -271,7 +272,7 @@ export function PinLockModal({
             disabled={verifying || resetting}
             onPress={() => void handleUnlockPress()}
             accessibilityRole="button"
-            accessibilityLabel="Unlock Settings"
+            accessibilityLabel={t('settings.pinUnlock')}
           >
             {verifying ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
@@ -279,20 +280,20 @@ export function PinLockModal({
               <Unlock size={18} color="#FFFFFF" />
             )}
             <Text style={styles.unlockButtonText}>
-              {verifying ? 'Checking...' : 'Unlock Settings'}
+              {verifying ? t('settings.pinChecking') : t('settings.pinUnlock')}
             </Text>
           </TouchableOpacity>
 
           {/* Forgot PIN Reset Flow */}
           <View style={styles.forgotSection}>
-            <Text style={styles.forgotLabel}>FORGOT PIN?</Text>
+            <Text style={styles.forgotLabel}>{t('settings.forgotPin')}</Text>
             {!showResetConfirm ? (
               <TouchableOpacity
                 style={styles.forgotLinkButton}
                 onPress={() => setShowResetConfirm(true)}
                 accessibilityRole="button"
               >
-                <Text style={styles.forgotLinkText}>Reset PIN &amp; Clear Saved API Keys</Text>
+                <Text style={styles.forgotLinkText}>{t('settings.resetPinButton')}</Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.resetWarningCard}>
@@ -300,10 +301,10 @@ export function PinLockModal({
                   <AlertTriangle size={18} color={theme.colors.danger} />
                   <View style={styles.resetWarningCopy}>
                     <Text style={styles.resetWarningTitle}>
-                      This will permanently clear all saved API keys.
+                      {t('settings.resetPinWarningTitle')}
                     </Text>
                     <Text style={styles.resetWarningBody}>
-                      Your photos, videos, notes, and Science Quests stay safe on this device.
+                      {t('settings.resetPinWarningBody')}
                     </Text>
                   </View>
                 </View>
@@ -315,7 +316,7 @@ export function PinLockModal({
                     disabled={resetting}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.resetCancelText}>Cancel</Text>
+                    <Text style={styles.resetCancelText}>{t('common.cancel')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.resetConfirmButton, resetting && styles.disabledButton]}
@@ -327,7 +328,7 @@ export function PinLockModal({
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : null}
                     <Text style={styles.resetConfirmText}>
-                      {resetting ? 'Resetting...' : 'Reset & Clear Keys'}
+                      {resetting ? t('settings.resetting') : t('settings.resetPinConfirm')}
                     </Text>
                   </TouchableOpacity>
                 </View>

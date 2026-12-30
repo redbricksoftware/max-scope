@@ -1,0 +1,6 @@
+{
+  "NSCameraUsageDescription": "يستخدم Max-Scope الكاميرا لتمكينك من رؤية العينات والتقاط الصور أو مقاطع الفيديو في دفتر الملاحظات الميداني.",
+  "NSPhotoLibraryUsageDescription": "يصل Max-Scope إلى مكتبة الصور الخاصة بك حتى تتمكن من استيراد صور العينات وحفظ اللقطات.",
+  "NSPhotoLibraryAddUsageDescription": "يحفظ Max-Scope صور ومقاطع فيديو العينات في مكتبة الصور عند تصديرها.",
+  "NSMicrophoneUsageDescription": "يستخدم Max-Scope الميكروفون عند تسجيل مقاطع فيديو للعينات مع الصوت."
+}

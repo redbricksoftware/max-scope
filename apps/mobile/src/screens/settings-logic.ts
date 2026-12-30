@@ -3,9 +3,11 @@ import {
   MAX_CURATED_MODELS_PER_PROVIDER,
   curateProviderModels,
   isRecommendedModel,
+  t as translateKey,
   type AIModelOption,
   type AppSettingsView,
-  type BYOKProviderKind
+  type BYOKProviderKind,
+  type SupportedLocale
 } from '@max-scope/core';
 
 export interface ProviderMeta {
@@ -93,7 +95,8 @@ export function groupModelsForPicker(
 export function formatActiveProviderBanner(
   settings: AppSettingsView,
   providerOverride?: BYOKProviderKind,
-  modelOverride?: string
+  modelOverride?: string,
+  locale: SupportedLocale = 'en'
 ): string {
   const provider = providerOverride ?? settings.activeProvider;
   const meta = getProviderMeta(provider);
@@ -101,29 +104,39 @@ export function formatActiveProviderBanner(
   const model = rawModel.trim() || DEFAULT_MODELS[provider];
 
   if (settings.apiKeys[provider]?.configured) {
-    return `Using ${meta.name} · ${model}`;
+    return translateKey(locale, 'settings.usingProviderBanner', {
+      provider: meta.name,
+      model
+    });
   }
-  return `No API key configured for ${meta.name} — add an API key in Step 2 to enable AI Discovery.`;
+  return translateKey(locale, 'settings.mobileNoKeyBanner', { provider: meta.name });
 }
 
 export function sanitizePinInput(raw: string): string {
   return raw.replace(/\D/g, '').slice(0, 4);
 }
 
-export function validatePinEntry(pin: string): PinValidationResult {
+export function validatePinEntry(
+  pin: string,
+  locale: SupportedLocale = 'en'
+): PinValidationResult {
   if (!PIN_PATTERN.test(pin)) {
-    return { valid: false, error: 'PIN must be exactly 4 digits.' };
+    return { valid: false, error: translateKey(locale, 'settings.pinMustBe4Digits') };
   }
   return { valid: true };
 }
 
-export function validateNewPinPair(pin: string, confirmPin: string): PinValidationResult {
-  const pinCheck = validatePinEntry(pin);
+export function validateNewPinPair(
+  pin: string,
+  confirmPin: string,
+  locale: SupportedLocale = 'en'
+): PinValidationResult {
+  const pinCheck = validatePinEntry(pin, locale);
   if (!pinCheck.valid) {
     return pinCheck;
   }
   if (pin !== confirmPin) {
-    return { valid: false, error: 'PINs do not match.' };
+    return { valid: false, error: translateKey(locale, 'settings.pinsDoNotMatch') };
   }
   return { valid: true };
 }

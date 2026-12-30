@@ -580,4 +580,57 @@ describe('LocalStorageProvider', () => {
     });
     expect((await storage.getSpecimen(afterFailure.id))?.title).toBe('Recovered');
   });
+
+  it('rejects custom quests with no valid steps and prunes specimen questLinks on deleteCustomQuest', async () => {
+    const storage = new LocalStorageProvider(workspaceA);
+    await expect(
+      storage.saveCustomQuest({
+        title: 'Empty Quest',
+        description: 'No prompts',
+        badgeEmoji: '🔬',
+        badgeLabel: 'Scout',
+        steps: [{ prompt: '   ', hint: 'blank' }]
+      })
+    ).rejects.toThrow('at least one step');
+
+    const quest = await storage.saveCustomQuest({
+      title: 'Mineral Hunt',
+      description: 'Find rocks',
+      badgeEmoji: '💎',
+      badgeLabel: 'Geologist',
+      steps: [{ prompt: 'Find quartz', hint: 'Glassy sheen' }]
+    });
+
+    const specimen = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3]),
+      width: 640,
+      height: 480,
+      questLink: { questId: quest.id, stepId: quest.steps[0].id }
+    });
+    expect(specimen.questLinks).toHaveLength(1);
+
+    await storage.deleteCustomQuest(quest.id);
+    const updated = await storage.getSpecimen(specimen.id);
+    expect(updated?.questLinks).toEqual([]);
+  });
+
+  it('picks appropriate video file extensions for mp4, mov, ogv, and webm', async () => {
+    const storage = new LocalStorageProvider(workspaceA);
+    const cases: Array<[string, string]> = [
+      ['video/mp4', '.mp4'],
+      ['video/quicktime', '.mov'],
+      ['video/ogg', '.ogv'],
+      ['video/webm;codecs=vp9', '.webm']
+    ];
+    for (const [mimeType, expectedExt] of cases) {
+      const saved = await storage.saveVideo({
+        videoBytes: new Uint8Array([1, 2]),
+        mimeType,
+        width: 320,
+        height: 240,
+        durationMs: 1000
+      });
+      expect(saved.fileName.endsWith(expectedExt)).toBe(true);
+    }
+  });
 });

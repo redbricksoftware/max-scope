@@ -428,6 +428,16 @@ export class MobileStorageProvider implements StorageProvider {
     if (requestedId && BUILT_IN_QUEST_IDS.has(requestedId)) {
       throw new Error(`Cannot modify built-in quest: ${requestedId}`);
     }
+    const validSteps = input.steps
+      .map((step) => ({
+        id: step.id?.trim() || `step-${generateUuid()}`,
+        prompt: step.prompt.trim(),
+        hint: step.hint.trim()
+      }))
+      .filter((step) => step.prompt.length > 0);
+    if (validSteps.length === 0) {
+      throw new Error('Quest must include at least one step.');
+    }
 
     return this.runExclusive(async () => {
       const workspaceDir = this.workspaceDir;
@@ -439,11 +449,7 @@ export class MobileStorageProvider implements StorageProvider {
         badgeEmoji: input.badgeEmoji.trim() || '🔬',
         badgeLabel: input.badgeLabel.trim() || title,
         builtIn: false,
-        steps: input.steps.map((step) => ({
-          id: step.id?.trim() || `step-${generateUuid()}`,
-          prompt: step.prompt.trim(),
-          hint: step.hint.trim()
-        }))
+        steps: validSteps
       };
 
       const existingIndex = data.customQuests.findIndex((item) => item.id === quest.id);
@@ -475,6 +481,11 @@ export class MobileStorageProvider implements StorageProvider {
       const data = await this.readData(workspaceDir);
       data.customQuests = data.customQuests.filter((quest) => quest.id !== questId);
       delete data.questProgress[questId];
+      for (const specimen of data.specimens) {
+        if (Array.isArray(specimen.questLinks) && specimen.questLinks.length > 0) {
+          specimen.questLinks = specimen.questLinks.filter((link) => link.questId !== questId);
+        }
+      }
       await this.writeDataAtomic(workspaceDir, data);
     });
   }

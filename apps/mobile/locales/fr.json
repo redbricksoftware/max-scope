@@ -1,0 +1,6 @@
+{
+  "NSCameraUsageDescription": "Max-Scope utilise l'appareil photo pour observer des spécimens et enregistrer des photos ou vidéos dans votre Carnet de Terrain.",
+  "NSPhotoLibraryUsageDescription": "Max-Scope accède à votre photothèque pour vous permettre d'importer des images de spécimens et d'enregistrer vos captures.",
+  "NSPhotoLibraryAddUsageDescription": "Max-Scope enregistre les photos et vidéos de spécimens dans votre photothèque lorsque vous les exportez.",
+  "NSMicrophoneUsageDescription": "Max-Scope utilise le microphone lorsque vous enregistrez des vidéos de spécimens avec du son."
+}

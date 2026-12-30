@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   createAIProvider,
+  localizeQuestWithProgress,
   type ActiveQuestStepRef,
   type AppSettingsView,
   type QuestWithProgress,
@@ -38,6 +39,7 @@ import {
   X
 } from 'lucide-react-native';
 import { readSpecimenPhotoBase64 } from '../components/DiscoveryCard';
+import { useI18n } from '../i18n/I18nContext';
 import {
   computeQuestSummary,
   formatMobileError,
@@ -117,6 +119,7 @@ export function QuestsScreen({
   onOpenSpecimenInNotebook,
   onOpenSettings
 }: QuestsScreenProps) {
+  const { locale, isRTL, t } = useI18n();
   const insets = useSafeAreaInsets();
   const [togglingByKey, setTogglingByKey] = useState<Record<string, true>>({});
   const [deletingById, setDeletingById] = useState<Record<string, true>>({});
@@ -154,7 +157,12 @@ export function QuestsScreen({
 
   const hasApiKey = Boolean(settings.apiKeys[settings.activeProvider]?.configured);
 
-  const summary = useMemo(() => computeQuestSummary(quests), [quests]);
+  const localizedQuests = useMemo(
+    () => quests.map((q) => localizeQuestWithProgress(q, locale)),
+    [quests, locale]
+  );
+
+  const summary = useMemo(() => computeQuestSummary(localizedQuests), [localizedQuests]);
 
   const specimenById = useMemo(() => {
     const map = new Map<string, Specimen>();
@@ -215,7 +223,7 @@ export function QuestsScreen({
       onQuestUpdated(updated);
     } catch (err) {
       if (mountedRef.current) {
-        setViewError(formatMobileError(err, 'Could not update quest progress.'));
+        setViewError(formatMobileError(err, t('quests.errUpdateProgress')));
       }
     } finally {
       if (mountedRef.current) {
@@ -232,7 +240,7 @@ export function QuestsScreen({
       await onQuestsChanged();
     } catch (err) {
       if (mountedRef.current) {
-        setViewError(formatMobileError(err, 'Could not delete custom quest.'));
+        setViewError(formatMobileError(err, t('quests.errDelete')));
       }
     } finally {
       if (mountedRef.current) {
@@ -246,12 +254,12 @@ export function QuestsScreen({
       return;
     }
     Alert.alert(
-      'Delete custom quest?',
-      `Remove "${quest.title}" and its saved step progress?`,
+      t('quests.deleteConfirmTitle'),
+      t('quests.deleteConfirmBody'),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Delete',
+          text: t('common.delete'),
           style: 'destructive',
           onPress: () => {
             void executeDeleteQuest(quest.id);
@@ -288,7 +296,7 @@ export function QuestsScreen({
     }
     const title = draftTitle.trim();
     if (!title) {
-      setEditorError('Please enter a quest title.');
+      setEditorError(t('quests.errTitleRequired'));
       return;
     }
     const validSteps = draftSteps
@@ -300,7 +308,7 @@ export function QuestsScreen({
       .filter((step) => step.prompt.length > 0);
 
     if (validSteps.length === 0) {
-      setEditorError('Please add at least one quest step with a prompt.');
+      setEditorError(t('quests.errStepRequired'));
       return;
     }
 
@@ -322,7 +330,7 @@ export function QuestsScreen({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setEditorError(formatMobileError(err, 'Could not save custom quest.'));
+        setEditorError(formatMobileError(err, t('quests.errSave')));
       }
     } finally {
       savingQuestRef.current = false;
@@ -370,7 +378,7 @@ export function QuestsScreen({
     try {
       const apiKey = await configStore.getDecryptedApiKey(settings.activeProvider);
       if (!apiKey) {
-        throw new Error('Add an AI API key in Settings to verify quest photos.');
+        throw new Error(t('quests.noApiKeyVerify'));
       }
       const provider = createAIProvider(
         settings.activeProvider,
@@ -383,7 +391,8 @@ export function QuestsScreen({
         mimeType: specimen.mimeType,
         questTitle: target.questTitle,
         stepPrompt: target.stepPrompt,
-        ageLevel: settings.ageLevel
+        ageLevel: settings.ageLevel,
+        locale: settings.language
       });
 
       if (result.matches) {
@@ -407,7 +416,7 @@ export function QuestsScreen({
       }
     } catch (err) {
       if (mountedRef.current && activeVerifySessionRef.current === sessionId) {
-        setVerifyError(formatMobileError(err, 'Could not verify that photo right now.'));
+        setVerifyError(formatMobileError(err, t('discovery.verifyQuestFailed')));
       }
     } finally {
       verifyingInFlightRef.current.delete(flightKey);
@@ -428,10 +437,8 @@ export function QuestsScreen({
                 <Compass size={24} color="#B45309" />
               </View>
               <View style={styles.headerTextWrap}>
-                <Text style={styles.headerTitle}>Discovery Quests</Text>
-                <Text style={styles.headerSubtitle}>
-                  Guided microscope hunts — works offline with manual check-offs!
-                </Text>
+                <Text style={styles.headerTitle}>{t('quests.title')}</Text>
+                <Text style={styles.headerSubtitle}>{t('quests.subtitle')}</Text>
               </View>
             </View>
 
@@ -441,27 +448,27 @@ export function QuestsScreen({
               accessibilityRole="button"
             >
               <Plus size={18} color="#FFFFFF" />
-              <Text style={styles.newQuestText}>New Quest</Text>
+              <Text style={styles.newQuestText}>{t('quests.newQuest')}</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.statsRow}>
             <View style={styles.statTile}>
-              <Text style={styles.statLabel}>Steps Found</Text>
+              <Text style={styles.statLabel}>{t('quests.stepsFound')}</Text>
               <Text style={styles.statValue}>
                 {summary.completedSteps} / {summary.totalSteps}
               </Text>
             </View>
 
             <View style={styles.statTile}>
-              <Text style={styles.statLabel}>Quests Done</Text>
+              <Text style={styles.statLabel}>{t('quests.questPacks')}</Text>
               <Text style={styles.statValue}>
                 {summary.completedQuests} / {summary.totalQuests}
               </Text>
               <Text style={styles.statHint}>
-                {summary.completedStarterQuests}/{summary.starterQuestCount} starter
+                {summary.completedStarterQuests}/{summary.starterQuestCount} {t('quests.starterPack')}
                 {summary.customQuestCount > 0
-                  ? ` • ${summary.completedCustomQuests}/${summary.customQuestCount} custom`
+                  ? ` • ${summary.completedCustomQuests}/${summary.customQuestCount} ${t('quests.customQuest')}`
                   : ''}
               </Text>
             </View>
@@ -471,13 +478,11 @@ export function QuestsScreen({
             <View style={styles.inlineRow}>
               <Award size={16} color="#92400E" />
               <Text style={styles.badgesLabel}>
-                Badges Earned ({summary.earnedBadges.length})
+                {t('quests.badgesEarned', { count: summary.earnedBadges.length })}
               </Text>
             </View>
             {summary.earnedBadges.length === 0 ? (
-              <Text style={styles.badgesEmpty}>
-                Finish any quest pack to unlock your first discovery badge!
-              </Text>
+              <Text style={styles.badgesEmpty}>{t('quests.badgesEmpty')}</Text>
             ) : (
               <View style={styles.badgePillWrap}>
                 {summary.earnedBadges.map((badge) => (
@@ -506,7 +511,7 @@ export function QuestsScreen({
         ) : null}
 
         {/* Quest Cards */}
-        {quests.map((quest) => {
+        {localizedQuests.map((quest) => {
           const percent =
             quest.steps.length > 0
               ? Math.round((quest.completedStepCount / quest.steps.length) * 100)
@@ -538,7 +543,7 @@ export function QuestsScreen({
                             quest.builtIn ? styles.starterPillText : styles.customPillText
                           ]}
                         >
-                          {quest.builtIn ? 'Starter' : 'Custom'}
+                          {quest.builtIn ? t('quests.starterPack') : t('quests.customQuest')}
                         </Text>
                       </View>
                     </View>
@@ -560,7 +565,7 @@ export function QuestsScreen({
                       style={styles.iconActionButton}
                       onPress={() => openEditModal(quest)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Edit ${quest.title}`}
+                      accessibilityLabel={t('quests.editQuest')}
                     >
                       <Pencil size={18} color={theme.colors.textSecondary} />
                     </TouchableOpacity>
@@ -569,7 +574,7 @@ export function QuestsScreen({
                       disabled={isDeleting}
                       onPress={() => handleDeletePress(quest)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Delete ${quest.title}`}
+                      accessibilityLabel={t('quests.deleteQuest')}
                     >
                       {isDeleting ? (
                         <ActivityIndicator size="small" color={theme.colors.danger} />
@@ -634,11 +639,13 @@ export function QuestsScreen({
                           {isCompleted && stepProgress?.verifiedByAI ? (
                             <View style={styles.aiVerifiedPill}>
                               <Sparkles size={12} color={theme.colors.tealDark} />
-                              <Text style={styles.aiVerifiedText}>AI Verified</Text>
+                              <Text style={styles.aiVerifiedText}>{t('quests.aiVerified')}</Text>
                             </View>
                           ) : null}
                           {step.hint ? (
-                            <Text style={styles.stepHint}>Hint: {step.hint}</Text>
+                            <Text style={styles.stepHint}>
+                              {t('quests.hintPrefix', { hint: step.hint })}
+                            </Text>
                           ) : null}
 
                           {linkedSpecimen ? (
@@ -646,7 +653,7 @@ export function QuestsScreen({
                               style={styles.linkedSpecimenChip}
                               onPress={() => onOpenSpecimenInNotebook(linkedSpecimen.id)}
                               accessibilityRole="button"
-                              accessibilityLabel={`Open linked specimen ${getSafeSpecimenLabel(linkedSpecimen)}`}
+                              accessibilityLabel={getSafeSpecimenLabel(linkedSpecimen, locale)}
                             >
                               {linkedThumbFile ? (
                                 <Image
@@ -655,7 +662,7 @@ export function QuestsScreen({
                                 />
                               ) : null}
                               <Text style={styles.linkedLabel} numberOfLines={1}>
-                                {getSafeSpecimenLabel(linkedSpecimen)}
+                                {getSafeSpecimenLabel(linkedSpecimen, locale)}
                               </Text>
                             </TouchableOpacity>
                           ) : null}
@@ -676,7 +683,7 @@ export function QuestsScreen({
                           accessibilityRole="button"
                         >
                           <Microscope size={16} color={theme.colors.tealDark} />
-                          <Text style={styles.liveScopeButtonText}>Live Scope</Text>
+                          <Text style={styles.liveScopeButtonText}>{t('nav.live')}</Text>
                         </TouchableOpacity>
 
                         <TouchableOpacity
@@ -692,7 +699,7 @@ export function QuestsScreen({
                           accessibilityRole="button"
                         >
                           <ImageIcon size={16} color={theme.colors.indigo} />
-                          <Text style={styles.verifyButtonText}>Verify Photo</Text>
+                          <Text style={styles.verifyButtonText}>{t('quests.verifyWithPhoto')}</Text>
                         </TouchableOpacity>
 
                         <TouchableOpacity
@@ -715,7 +722,7 @@ export function QuestsScreen({
                               isCompleted ? styles.undoButtonText : styles.completeButtonText
                             }
                           >
-                            {isCompleted ? 'Undo' : 'Mark Done'}
+                            {isCompleted ? t('common.undo') : t('quests.markComplete')}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -739,6 +746,7 @@ export function QuestsScreen({
           style={[
             styles.modalSafe,
             {
+              direction: isRTL ? 'rtl' : 'ltr',
               paddingTop: insets.top,
               paddingBottom: insets.bottom,
               paddingLeft: insets.left,
@@ -749,7 +757,7 @@ export function QuestsScreen({
           <View style={styles.modalHeader}>
             <View style={styles.modalTitleWrap}>
               <Text style={styles.modalTitle} numberOfLines={1}>
-                Verify Quest Step
+                {t('quests.verifyModalTitle')}
               </Text>
               {verifyTarget ? (
                 <Text style={styles.modalSubtitle} numberOfLines={2}>
@@ -761,7 +769,7 @@ export function QuestsScreen({
               style={styles.modalCloseButton}
               onPress={closeVerifyModal}
               accessibilityRole="button"
-              accessibilityLabel="Close photo verification"
+              accessibilityLabel={t('quests.closeModal')}
             >
               <X size={22} color={theme.colors.slate} />
             </TouchableOpacity>
@@ -780,7 +788,7 @@ export function QuestsScreen({
               >
                 <Microscope size={20} color={theme.colors.tealDark} />
                 <Text style={styles.launchLiveScopeText}>
-                  Capture a New Photo in Live Scope
+                  {t('quests.startInLiveScope')}
                 </Text>
               </TouchableOpacity>
             ) : null}
@@ -800,7 +808,9 @@ export function QuestsScreen({
                 ]}
               >
                 <Text style={styles.verifyFeedbackTitle}>
-                  {verifyFeedback.matches ? 'Quest Step Verified!' : 'Almost there!'}
+                  {verifyFeedback.matches
+                    ? t('discovery.questVerified')
+                    : t('discovery.questAlmostThere')}
                 </Text>
                 <Text style={styles.verifyFeedbackBody}>{verifyFeedback.feedback}</Text>
               </View>
@@ -809,11 +819,8 @@ export function QuestsScreen({
             {!hasApiKey ? (
               <View style={styles.offlineVerifyCard}>
                 <WifiOff size={24} color={theme.colors.textSecondary} />
-                <Text style={styles.offlineVerifyTitle}>AI Verification Needs an API Key</Text>
-                <Text style={styles.offlineVerifyBody}>
-                  You can still check off quest steps manually offline, or add an API key in
-                  Settings to verify Notebook photos with AI.
-                </Text>
+                <Text style={styles.offlineVerifyTitle}>{t('quests.verifyModalTitle')}</Text>
+                <Text style={styles.offlineVerifyBody}>{t('quests.noApiKeyVerify')}</Text>
                 <TouchableOpacity
                   style={styles.indigoButton}
                   onPress={() => {
@@ -823,23 +830,20 @@ export function QuestsScreen({
                   accessibilityRole="button"
                 >
                   <Settings size={18} color="#FFFFFF" />
-                  <Text style={styles.primaryButtonText}>Open Settings</Text>
+                  <Text style={styles.primaryButtonText}>{t('discovery.openSettings')}</Text>
                 </TouchableOpacity>
               </View>
             ) : photoCandidates.length === 0 ? (
               <View style={styles.offlineVerifyCard}>
                 <ImageIcon size={24} color={theme.colors.textSecondary} />
-                <Text style={styles.offlineVerifyTitle}>No Notebook Photos Yet</Text>
-                <Text style={styles.offlineVerifyBody}>
-                  Capture a photo in Live Scope first, then come back here to verify it against
-                  this quest step.
-                </Text>
+                <Text style={styles.offlineVerifyTitle}>{t('live.noPhotosYet')}</Text>
+                <Text style={styles.offlineVerifyBody}>{t('quests.verifyModalEmpty')}</Text>
               </View>
             ) : (
               <View style={styles.candidateList}>
-                <Text style={styles.sectionLabel}>Choose a Field Notebook Photo</Text>
+                <Text style={styles.sectionLabel}>{t('quests.verifyModalPick')}</Text>
                 {photoCandidates.map((specimen) => {
-                  const safeTitle = getCardTitle(specimen);
+                  const safeTitle = getCardTitle(specimen, locale);
                   const isVerifyingThis = verifyingSpecimenId === specimen.id;
                   const isBusy = verifyingSpecimenId !== null;
                   return (
@@ -849,7 +853,7 @@ export function QuestsScreen({
                       disabled={isBusy}
                       onPress={() => void handleVerifyWithSpecimen(specimen)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Verify with ${safeTitle}`}
+                      accessibilityLabel={safeTitle}
                     >
                       <Image
                         source={{ uri: storage.resolveMediaUri(specimen.fileName) }}
@@ -860,7 +864,7 @@ export function QuestsScreen({
                           {safeTitle}
                         </Text>
                         <Text style={styles.candidateMeta}>
-                          {formatSpecimenTimestamp(specimen.createdAt)}
+                          {formatSpecimenTimestamp(specimen.createdAt, locale)}
                         </Text>
                       </View>
                       {isVerifyingThis ? (
@@ -888,6 +892,7 @@ export function QuestsScreen({
           style={[
             styles.modalSafe,
             {
+              direction: isRTL ? 'rtl' : 'ltr',
               paddingTop: insets.top,
               paddingBottom: insets.bottom,
               paddingLeft: insets.left,
@@ -901,14 +906,14 @@ export function QuestsScreen({
           >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {editingQuestId ? 'Edit Custom Quest' : 'Create Custom Quest'}
+                {editingQuestId ? t('quests.editModalTitle') : t('quests.createModalTitle')}
               </Text>
               <TouchableOpacity
                 style={[styles.modalCloseButton, savingQuest && styles.disabledButton]}
                 disabled={savingQuest}
                 onPress={closeEditorModal}
                 accessibilityRole="button"
-                accessibilityLabel="Close quest editor"
+                accessibilityLabel={t('quests.closeModal')}
               >
                 <X size={22} color={theme.colors.slate} />
               </TouchableOpacity>
@@ -926,23 +931,23 @@ export function QuestsScreen({
               ) : null}
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Quest Title</Text>
+                <Text style={styles.fieldLabel}>{t('quests.titleLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
                   value={draftTitle}
                   onChangeText={setDraftTitle}
-                  placeholder="e.g., Rock & Mineral Hunt"
+                  placeholder={t('quests.titlePlaceholder')}
                   placeholderTextColor={theme.colors.textMuted}
                 />
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Description</Text>
+                <Text style={styles.fieldLabel}>{t('quests.descriptionLabel')}</Text>
                 <TextInput
                   style={[styles.textInput, styles.multilineInput]}
                   value={draftDescription}
                   onChangeText={setDraftDescription}
-                  placeholder="Short overview for young explorers..."
+                  placeholder={t('quests.descriptionPlaceholder')}
                   placeholderTextColor={theme.colors.textMuted}
                   multiline
                   textAlignVertical="top"
@@ -950,7 +955,7 @@ export function QuestsScreen({
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Badge Emoji</Text>
+                <Text style={styles.fieldLabel}>{t('quests.badgeEmojiLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
                   value={draftEmoji}
@@ -968,7 +973,7 @@ export function QuestsScreen({
                       ]}
                       onPress={() => setDraftEmoji(emoji)}
                       accessibilityRole="button"
-                      accessibilityLabel={`Select badge emoji ${emoji}`}
+                      accessibilityLabel={`${t('quests.badgeEmojiLabel')} ${emoji}`}
                     >
                       <Text style={styles.emojiChipText}>{emoji}</Text>
                     </TouchableOpacity>
@@ -977,40 +982,42 @@ export function QuestsScreen({
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Badge Label</Text>
+                <Text style={styles.fieldLabel}>{t('quests.badgeLabelLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
                   value={draftBadgeLabel}
                   onChangeText={setDraftBadgeLabel}
-                  placeholder="e.g., Rock Ranger"
+                  placeholder={t('quests.badgeLabelPlaceholder')}
                   placeholderTextColor={theme.colors.textMuted}
                 />
               </View>
 
               <View style={styles.stepsEditorHeader}>
-                <Text style={styles.sectionLabel}>Quest Steps</Text>
+                <Text style={styles.sectionLabel}>{t('quests.stepsHeading')}</Text>
                 <TouchableOpacity
                   style={styles.addStepButton}
                   onPress={handleAddStep}
                   accessibilityRole="button"
                 >
                   <Plus size={16} color={theme.colors.slate} />
-                  <Text style={styles.addStepText}>Add Step</Text>
+                  <Text style={styles.addStepText}>{t('quests.addStep')}</Text>
                 </TouchableOpacity>
               </View>
 
               {draftSteps.map((step, index) => (
                 <View key={step.id ?? `draft-${index}`} style={styles.stepEditorCard}>
                   <View style={styles.stepEditorHeader}>
-                    <Text style={styles.fieldLabel}>Step {index + 1}</Text>
+                    <Text style={styles.fieldLabel}>
+                      {t('quests.stepNumber', { number: index + 1 })}
+                    </Text>
                     {draftSteps.length > 1 ? (
                       <TouchableOpacity
                         style={styles.removeStepButton}
                         onPress={() => handleRemoveStep(index)}
                         accessibilityRole="button"
-                        accessibilityLabel={`Remove step ${index + 1}`}
+                        accessibilityLabel={t('quests.removeStepAria', { number: index + 1 })}
                       >
-                        <Text style={styles.removeStepText}>Remove</Text>
+                        <Text style={styles.removeStepText}>{t('common.remove')}</Text>
                       </TouchableOpacity>
                     ) : null}
                   </View>
@@ -1018,14 +1025,14 @@ export function QuestsScreen({
                     style={styles.textInput}
                     value={step.prompt}
                     onChangeText={(value) => handleStepChange(index, 'prompt', value)}
-                    placeholder="What should the explorer find?"
+                    placeholder={t('quests.stepPromptPlaceholder')}
                     placeholderTextColor={theme.colors.textMuted}
                   />
                   <TextInput
                     style={styles.textInput}
                     value={step.hint}
                     onChangeText={(value) => handleStepChange(index, 'hint', value)}
-                    placeholder="Optional hint (lighting, focus, where to look)"
+                    placeholder={t('quests.stepHintPlaceholder')}
                     placeholderTextColor={theme.colors.textMuted}
                   />
                 </View>
@@ -1039,7 +1046,7 @@ export function QuestsScreen({
                 onPress={closeEditorModal}
                 accessibilityRole="button"
               >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
+                <Text style={styles.cancelButtonText}>{t('common.cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.saveQuestButton, savingQuest && styles.disabledButton]}
@@ -1050,7 +1057,7 @@ export function QuestsScreen({
                 {savingQuest ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : null}
-                <Text style={styles.primaryButtonText}>Save Quest</Text>
+                <Text style={styles.primaryButtonText}>{t('quests.saveQuest')}</Text>
               </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>

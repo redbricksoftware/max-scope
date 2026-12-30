@@ -15,13 +15,16 @@ import {
 import {
   DEFAULT_MODELS,
   FALLBACK_MODELS,
+  SUPPORTED_LOCALES,
   createAIProvider,
   isRecommendedModel,
+  t as translateKey,
   type AIModelOption,
   type AgeLevel,
   type AppSettingsView,
   type BYOKProviderKind,
   type Specimen,
+  type SupportedLocale,
   type WorkspaceInfo
 } from '@max-scope/core';
 import {
@@ -30,6 +33,7 @@ import {
   Cloud,
   FileText,
   FolderOpen,
+  Globe,
   HardDrive,
   KeyRound,
   Lock,
@@ -39,6 +43,7 @@ import {
   Trash2
 } from 'lucide-react-native';
 import { PinLockModal } from '../components/PinLockModal';
+import { useI18n } from '../i18n/I18nContext';
 import type { MobileConfigStore } from '../storage/mobile-config-store';
 import type { MobileStorageProvider, WorkspaceSummary } from '../storage/mobile-storage';
 import { theme } from '../theme';
@@ -56,7 +61,7 @@ import {
   validatePinEntry
 } from './settings-logic';
 
-export type SettingsTab = 'ai' | 'storage' | 'security';
+export type SettingsTab = 'ai' | 'storage' | 'security' | 'language';
 
 export interface SettingsScreenProps {
   storage: MobileStorageProvider;
@@ -71,16 +76,27 @@ export interface SettingsScreenProps {
   notice?: string | null;
 }
 
-const AGE_LEVELS: ReadonlyArray<{ value: AgeLevel; label: string }> = [
-  { value: '6-9', label: 'Ages 6–9' },
-  { value: '10-13', label: 'Ages 10–13' },
-  { value: '14+', label: 'Ages 14+' }
+const AGE_LEVELS: ReadonlyArray<{
+  value: AgeLevel;
+  labelKey: 'age.mobile.6-9' | 'age.mobile.10-13' | 'age.mobile.14+';
+}> = [
+  { value: '6-9', labelKey: 'age.mobile.6-9' },
+  { value: '10-13', labelKey: 'age.mobile.10-13' },
+  { value: '14+', labelKey: 'age.mobile.14+' }
 ];
 
-const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
-  { id: 'ai', label: 'AI Provider' },
-  { id: 'storage', label: 'Storage' },
-  { id: 'security', label: 'Parent Lock' }
+const SETTINGS_TABS: ReadonlyArray<{
+  id: SettingsTab;
+  labelKey:
+    | 'settings.tabs.ai'
+    | 'settings.tabs.storage'
+    | 'settings.tabs.securityShort'
+    | 'settings.tabs.language';
+}> = [
+  { id: 'ai', labelKey: 'settings.tabs.ai' },
+  { id: 'storage', labelKey: 'settings.tabs.storage' },
+  { id: 'security', labelKey: 'settings.tabs.securityShort' },
+  { id: 'language', labelKey: 'settings.tabs.language' }
 ];
 
 function getInitialSelectedProvider(settings: AppSettingsView): BYOKProviderKind {
@@ -91,20 +107,29 @@ function getInitialSelectedProvider(settings: AppSettingsView): BYOKProviderKind
   return firstConfigured ? firstConfigured.id : PROVIDER_LIST[0].id;
 }
 
-function buildExportSummaryText(summary: WorkspaceSummary): string {
+function buildExportSummaryText(summary: WorkspaceSummary, locale: SupportedLocale): string {
   const lines = [
-    `Max-Scope Workspace Summary (${summary.workspaceName})`,
-    `Exported: ${summary.exportedAt}`,
-    `Specimens: ${summary.specimenCount} (${summary.photoCount} photos, ${summary.videoCount} videos, ${summary.aiIdentifiedCount} AI identified)`,
-    `Quests: ${summary.completedQuestCount} / ${summary.questCount} complete (${summary.completedStepCount} steps done)`,
+    translateKey(locale, 'export.title', { name: summary.workspaceName }),
+    translateKey(locale, 'export.exportedAt', { date: summary.exportedAt }),
+    translateKey(locale, 'export.specimensLine', {
+      total: summary.specimenCount,
+      photos: summary.photoCount,
+      videos: summary.videoCount,
+      ai: summary.aiIdentifiedCount
+    }),
+    translateKey(locale, 'export.questsLine', {
+      completed: summary.completedQuestCount,
+      total: summary.questCount,
+      steps: summary.completedStepCount
+    }),
     '',
-    'Saved Specimens (spoiler-safe):'
+    translateKey(locale, 'export.savedHeader')
   ];
   if (summary.specimens.length === 0) {
-    lines.push('- None yet');
+    lines.push(translateKey(locale, 'export.noneYet'));
   } else {
     for (const item of summary.specimens) {
-      const label = item.revealed ? item.displayTitle : 'Mystery Specimen';
+      const label = item.revealed ? item.displayTitle : translateKey(locale, 'specimen.mystery');
       const note = item.notes.trim() ? ` — ${item.notes.trim()}` : '';
       lines.push(`- [${item.type}] ${label}${note}`);
     }
@@ -130,6 +155,7 @@ export function SettingsScreen({
   initialTab = 'ai',
   notice
 }: SettingsScreenProps) {
+  const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [selectedProvider, setSelectedProvider] = useState<BYOKProviderKind>(() =>
     getInitialSelectedProvider(settings)
@@ -176,6 +202,11 @@ export function SettingsScreen({
   const [currentPinForDisable, setCurrentPinForDisable] = useState('');
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [securityStatus, setSecurityStatus] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const [languageStatus, setLanguageStatus] = useState<{
     kind: 'success' | 'error';
     message: string;
   } | null>(null);
@@ -258,7 +289,9 @@ export function SettingsScreen({
             setModelSources((prev) => ({ ...prev, [provider]: 'fallback' }));
             setModelErrors((prev) => ({
               ...prev,
-              [provider]: `Add a ${getProviderMeta(provider).name} API key to load live models.`
+              [provider]: t('settings.showingSuggestedNoKey', {
+                provider: getProviderMeta(provider).name
+              })
             }));
           }
           return;
@@ -293,7 +326,7 @@ export function SettingsScreen({
         setModelSources((prev) => ({ ...prev, [provider]: 'fallback' }));
         setModelErrors((prev) => ({
           ...prev,
-          [provider]: formatSettingsError(err, 'Could not fetch live models.')
+          [provider]: formatSettingsError(err, t('settings.modelFetchFailed'))
         }));
       } finally {
         if (seq === modelFetchSeqRef.current && mountedRef.current) {
@@ -357,9 +390,9 @@ export function SettingsScreen({
     setActiveTab('security');
     setSecurityStatus({
       kind: 'success',
-      message: 'PIN removed and all saved API keys have been cleared.'
+      message: t('settings.resetPinSuccess')
     });
-  }, [configStore, onPinUnlockedChanged, onSettingsUpdated]);
+  }, [configStore, onPinUnlockedChanged, onSettingsUpdated, t]);
 
   const handleSelectProvider = async (provider: BYOKProviderKind) => {
     const previous = selectedProvider;
@@ -379,7 +412,7 @@ export function SettingsScreen({
         setSelectedProvider(previous);
         setAiStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not switch active AI provider.')
+          message: formatSettingsError(err, t('settings.switchProviderFailed'))
         });
       }
     } finally {
@@ -395,14 +428,17 @@ export function SettingsScreen({
     if (!trimmed) {
       setAiStatus({
         kind: 'error',
-        message: `Enter your ${meta.name} API key before saving.`
+        message: t('settings.enterKeyBeforeSaving', { provider: meta.name })
       });
       return;
     }
     setBusyAction('saveKey');
     setAiStatus(null);
     try {
-      const updated = await configStore.saveApiKey(selectedProvider, trimmed);
+      let updated = await configStore.saveApiKey(selectedProvider, trimmed);
+      if (updated.activeProvider !== selectedProvider) {
+        updated = await configStore.updateSettings({ activeProvider: selectedProvider });
+      }
       if (!mountedRef.current) {
         return;
       }
@@ -411,14 +447,14 @@ export function SettingsScreen({
       setApiKeyDrafts((prev) => ({ ...prev, [selectedProvider]: '' }));
       setAiStatus({
         kind: 'success',
-        message: `${meta.name} API key saved securely.`
+        message: t('settings.keySavedSuccess', { provider: meta.name })
       });
       await fetchModelsForProvider(selectedProvider);
     } catch (err) {
       if (mountedRef.current) {
         setAiStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Failed to save API key.')
+          message: formatSettingsError(err, t('settings.keySaveFailed'))
         });
       }
     } finally {
@@ -452,13 +488,13 @@ export function SettingsScreen({
       });
       setAiStatus({
         kind: 'success',
-        message: `${meta.name} API key cleared.`
+        message: t('settings.keyClearedSuccess', { provider: meta.name })
       });
     } catch (err) {
       if (mountedRef.current) {
         setAiStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Failed to clear API key.')
+          message: formatSettingsError(err, t('settings.keyClearFailed'))
         });
       }
     } finally {
@@ -478,7 +514,7 @@ export function SettingsScreen({
       if (!apiKey) {
         setAiStatus({
           kind: 'error',
-          message: `Add a ${meta.name} API key before testing the connection.`
+          message: t('settings.enterKeyBeforeSaving', { provider: meta.name })
         });
         return;
       }
@@ -491,19 +527,19 @@ export function SettingsScreen({
       if (result.ok) {
         setAiStatus({
           kind: 'success',
-          message: `${meta.name} connection succeeded!`
+          message: t('settings.testSuccess', { provider: meta.name })
         });
       } else {
         setAiStatus({
           kind: 'error',
-          message: result.error || 'Connection test failed.'
+          message: result.error || t('settings.testFailed')
         });
       }
     } catch (err) {
       if (mountedRef.current) {
         setAiStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Connection test failed.')
+          message: formatSettingsError(err, t('settings.testFailed'))
         });
       }
     } finally {
@@ -526,7 +562,7 @@ export function SettingsScreen({
         onSettingsUpdated(updated);
         setAiStatus({
           kind: 'success',
-          message: `Model updated to ${trimmed}.`
+          message: t('settings.modelUpdated', { model: trimmed })
         });
       }
     } catch (err) {
@@ -537,7 +573,7 @@ export function SettingsScreen({
         }));
         setAiStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not save model selection.')
+          message: formatSettingsError(err, t('settings.modelSaveFailed'))
         });
       }
     } finally {
@@ -561,7 +597,7 @@ export function SettingsScreen({
       if (mountedRef.current) {
         setAiStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not update age level.')
+          message: formatSettingsError(err, t('app.updateDepthError'))
         });
       }
     } finally {
@@ -582,13 +618,13 @@ export function SettingsScreen({
       setExportedSummary(summary);
       setStorageStatus({
         kind: 'success',
-        message: 'Generated spoiler-safe workspace summary.'
+        message: t('settings.exportSummaryTitle')
       });
     } catch (err) {
       if (mountedRef.current) {
         setStorageStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not export workspace summary.')
+          message: formatSettingsError(err, t('settings.exportSummaryFailed'))
         });
       }
     } finally {
@@ -604,14 +640,14 @@ export function SettingsScreen({
     }
     try {
       await Share.share({
-        title: `Max-Scope Summary (${exportedSummary.workspaceName})`,
-        message: buildExportSummaryText(exportedSummary)
+        title: t('export.title', { name: exportedSummary.workspaceName }),
+        message: buildExportSummaryText(exportedSummary, locale)
       });
     } catch (err) {
       if (mountedRef.current) {
         setStorageStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not share workspace summary.')
+          message: formatSettingsError(err, t('settings.exportSummaryFailed'))
         });
       }
     }
@@ -642,9 +678,9 @@ export function SettingsScreen({
 
   const handleEnablePin = async () => {
     setSecurityStatus(null);
-    const check = validateNewPinPair(newPin, confirmPin);
+    const check = validateNewPinPair(newPin, confirmPin, locale);
     if (!check.valid) {
-      setSecurityStatus({ kind: 'error', message: check.error ?? 'Invalid PIN.' });
+      setSecurityStatus({ kind: 'error', message: check.error ?? t('settings.pinDigitError') });
       return;
     }
     setBusyAction('enablePin');
@@ -657,13 +693,13 @@ export function SettingsScreen({
       setConfirmPin('');
       setSecurityStatus({
         kind: 'success',
-        message: 'Parent/Teacher PIN lock enabled.'
+        message: t('settings.pinEnabledSuccess')
       });
     } catch (err) {
       if (mountedRef.current) {
         setSecurityStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not enable PIN lock.')
+          message: formatSettingsError(err, t('settings.pinEnableError'))
         });
       }
     } finally {
@@ -675,17 +711,17 @@ export function SettingsScreen({
 
   const handleChangePin = async () => {
     setSecurityStatus(null);
-    const currentCheck = validatePinEntry(currentPinForChange);
+    const currentCheck = validatePinEntry(currentPinForChange, locale);
     if (!currentCheck.valid) {
       setSecurityStatus({
         kind: 'error',
-        message: 'Enter your current 4-digit PIN first.'
+        message: t('settings.pinDigitError')
       });
       return;
     }
-    const newCheck = validateNewPinPair(newPin, confirmPin);
+    const newCheck = validateNewPinPair(newPin, confirmPin, locale);
     if (!newCheck.valid) {
-      setSecurityStatus({ kind: 'error', message: newCheck.error ?? 'Invalid new PIN.' });
+      setSecurityStatus({ kind: 'error', message: newCheck.error ?? t('settings.pinDigitError') });
       return;
     }
     setBusyAction('changePin');
@@ -693,7 +729,7 @@ export function SettingsScreen({
       const verified = await configStore.verifyPin(currentPinForChange);
       if (!verified) {
         if (mountedRef.current) {
-          setSecurityStatus({ kind: 'error', message: 'Current PIN is incorrect.' });
+          setSecurityStatus({ kind: 'error', message: t('settings.pinIncorrect') });
         }
         return;
       }
@@ -706,13 +742,13 @@ export function SettingsScreen({
       setConfirmPin('');
       setSecurityStatus({
         kind: 'success',
-        message: 'Parent/Teacher PIN updated.'
+        message: t('settings.pinUpdatedSuccess')
       });
     } catch (err) {
       if (mountedRef.current) {
         setSecurityStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not update PIN.')
+          message: formatSettingsError(err, t('settings.pinUpdateError'))
         });
       }
     } finally {
@@ -724,11 +760,11 @@ export function SettingsScreen({
 
   const handleDisablePin = async () => {
     setSecurityStatus(null);
-    const check = validatePinEntry(currentPinForDisable);
+    const check = validatePinEntry(currentPinForDisable, locale);
     if (!check.valid) {
       setSecurityStatus({
         kind: 'error',
-        message: 'Enter your current 4-digit PIN to disable the lock.'
+        message: t('settings.pinDigitError')
       });
       return;
     }
@@ -743,13 +779,13 @@ export function SettingsScreen({
       setCurrentPinForDisable('');
       setSecurityStatus({
         kind: 'success',
-        message: 'Parent/Teacher PIN lock disabled.'
+        message: t('settings.pinDisabledSuccess')
       });
     } catch (err) {
       if (mountedRef.current) {
         setSecurityStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Could not disable PIN lock.')
+          message: formatSettingsError(err, t('settings.pinDisableError'))
         });
       }
     } finally {
@@ -768,7 +804,32 @@ export function SettingsScreen({
       if (mountedRef.current) {
         setSecurityStatus({
           kind: 'error',
-          message: formatSettingsError(err, 'Failed to reset PIN and clear saved keys.')
+          message: formatSettingsError(err, t('settings.resetPinError'))
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const handleSelectLanguage = async (nextLocale: SupportedLocale) => {
+    if (nextLocale === settings.language) {
+      return;
+    }
+    setBusyAction('language');
+    setLanguageStatus(null);
+    try {
+      const updated = await configStore.setLanguage(nextLocale);
+      if (mountedRef.current) {
+        onSettingsUpdated(updated);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setLanguageStatus({
+          kind: 'error',
+          message: formatSettingsError(err, t('app.updateLanguageError'))
         });
       }
     } finally {
@@ -782,10 +843,8 @@ export function SettingsScreen({
     return (
       <View style={styles.lockedPlaceholder}>
         <Lock size={30} color="#B45309" />
-        <Text style={styles.lockedPlaceholderTitle}>Settings Locked</Text>
-        <Text style={styles.lockedPlaceholderBody}>
-          Enter your Parent/Teacher PIN to manage AI keys, storage, and safety lock settings.
-        </Text>
+        <Text style={styles.lockedPlaceholderTitle}>{t('settings.subtitleLocked')}</Text>
+        <Text style={styles.lockedPlaceholderBody}>{t('settings.pinLockDescription')}</Text>
         <PinLockModal
           visible
           notice={notice}
@@ -801,7 +860,7 @@ export function SettingsScreen({
   const activeKeyStatus = settings.apiKeys[selectedProvider];
   const activeKeyDraft = apiKeyDrafts[selectedProvider];
   const currentModel = modelDrafts[selectedProvider].trim() || settings.models[selectedProvider];
-  const bannerText = formatActiveProviderBanner(settings, selectedProvider, currentModel);
+  const bannerText = formatActiveProviderBanner(settings, selectedProvider, currentModel, locale);
   const groupedModels = groupModelsForPicker(
     selectedProvider,
     modelOptions[selectedProvider] ?? [...FALLBACK_MODELS[selectedProvider]]
@@ -831,7 +890,7 @@ export function SettingsScreen({
         </View>
         {selected ? (
           <View style={styles.selectedPill}>
-            <Text style={styles.selectedPillText}>Active</Text>
+            <Text style={styles.selectedPillText}>{t('settings.languageCurrentBadge')}</Text>
           </View>
         ) : null}
       </TouchableOpacity>
@@ -849,16 +908,14 @@ export function SettingsScreen({
           <ShieldCheck size={22} color={theme.colors.teal} />
         </View>
         <View style={styles.headerTextWrap}>
-          <Text style={styles.headerTitle}>Settings</Text>
-          <Text style={styles.headerSubtitle}>
-            AI providers, local storage, and Parent/Teacher PIN lock
-          </Text>
+          <Text style={styles.headerTitle}>{t('settings.title')}</Text>
+          <Text style={styles.headerSubtitle}>{t('settings.subtitleUnlocked')}</Text>
         </View>
       </View>
 
-      {/* 3 Section Tabs */}
+      {/* 4 Section Tabs */}
       <View style={styles.tabBar} accessibilityRole="tablist">
-        {SETTINGS_TABS.map(({ id, label }) => {
+        {SETTINGS_TABS.map(({ id, labelKey }) => {
           const selected = activeTab === id;
           return (
             <TouchableOpacity
@@ -878,13 +935,23 @@ export function SettingsScreen({
                   size={15}
                   color={selected ? theme.colors.teal : theme.colors.textSecondary}
                 />
+              ) : id === 'language' ? (
+                <Globe
+                  size={15}
+                  color={selected ? theme.colors.teal : theme.colors.textSecondary}
+                />
               ) : (
                 <ShieldCheck
                   size={15}
                   color={selected ? theme.colors.teal : theme.colors.textSecondary}
                 />
               )}
-              <Text style={[styles.tabLabel, selected && styles.tabLabelActive]}>{label}</Text>
+              <Text
+                style={[styles.tabLabel, selected && styles.tabLabelActive]}
+                numberOfLines={1}
+              >
+                {t(labelKey)}
+              </Text>
             </TouchableOpacity>
           );
         })}
@@ -906,13 +973,11 @@ export function SettingsScreen({
           <View style={styles.sectionStack}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionHeaderCopy}>
-                <Text style={styles.sectionTitle}>AI Discovery Provider</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Bring your own API key. Live capture works 100% offline with zero keys.
-                </Text>
+                <Text style={styles.sectionTitle}>{t('settings.aiHeading')}</Text>
+                <Text style={styles.sectionSubtitle}>{t('settings.aiSubtitle')}</Text>
               </View>
               <View style={styles.byokPill}>
-                <Text style={styles.byokPillText}>BYOK</Text>
+                <Text style={styles.byokPillText}>{t('settings.byokBadge')}</Text>
               </View>
             </View>
 
@@ -940,7 +1005,7 @@ export function SettingsScreen({
               </Text>
               {activeKeyStatus.configured ? (
                 <View style={styles.readyBadge}>
-                  <Text style={styles.readyBadgeText}>Ready</Text>
+                  <Text style={styles.readyBadgeText}>{t('common.ready')}</Text>
                 </View>
               ) : null}
             </View>
@@ -952,10 +1017,8 @@ export function SettingsScreen({
                   <CheckCircle2 size={14} color="#065F46" />
                 </View>
                 <View style={styles.stepHeaderCopy}>
-                  <Text style={styles.stepTitle}>1. Pick a provider</Text>
-                  <Text style={styles.stepSubtitle}>
-                    Choose which AI service analyzes microscope photos.
-                  </Text>
+                  <Text style={styles.stepTitle}>{t('settings.step1Title')}</Text>
+                  <Text style={styles.stepSubtitle}>{t('settings.step1Subtitle')}</Text>
                 </View>
               </View>
 
@@ -980,7 +1043,7 @@ export function SettingsScreen({
                         <Text style={styles.providerName}>{provider.name}</Text>
                         {selected ? (
                           <View style={styles.selectedPill}>
-                            <Text style={styles.selectedPillText}>Selected</Text>
+                            <Text style={styles.selectedPillText}>{t('common.selected')}</Text>
                           </View>
                         ) : null}
                       </View>
@@ -998,7 +1061,7 @@ export function SettingsScreen({
                             configured ? styles.providerKeyLabelReady : styles.providerKeyLabelIdle
                           ]}
                         >
-                          {configured ? 'Key saved' : 'No key'}
+                          {configured ? t('settings.keySaved') : t('settings.noKey')}
                         </Text>
                       </View>
                     </TouchableOpacity>
@@ -1008,9 +1071,9 @@ export function SettingsScreen({
                 <View style={styles.providerCardDisabled} accessibilityState={{ disabled: true }}>
                   <View style={styles.inlineRow}>
                     <Sparkles size={13} color={theme.colors.textMuted} />
-                    <Text style={styles.providerDisabledTitle}>Max-Scope Cloud</Text>
+                    <Text style={styles.providerDisabledTitle}>{t('settings.managedAi')}</Text>
                   </View>
-                  <Text style={styles.providerDisabledSub}>Coming Soon</Text>
+                  <Text style={styles.providerDisabledSub}>{t('common.comingSoon')}</Text>
                 </View>
               </View>
             </View>
@@ -1028,10 +1091,10 @@ export function SettingsScreen({
                   )}
                 </View>
                 <View style={styles.stepHeaderCopy}>
-                  <Text style={styles.stepTitle}>2. {activeProviderMeta.name} API key</Text>
-                  <Text style={styles.stepSubtitle}>
-                    Encrypted in iOS Keychain / Android Keystore. Never stored in plaintext.
+                  <Text style={styles.stepTitle}>
+                    {t('settings.step2Title', { provider: activeProviderMeta.name })}
                   </Text>
+                  <Text style={styles.stepSubtitle}>{t('settings.step2Subtitle')}</Text>
                 </View>
               </View>
 
@@ -1051,9 +1114,9 @@ export function SettingsScreen({
                 >
                   {activeKeyStatus.configured
                     ? activeKeyStatus.last4
-                      ? `Saved securely (••••${activeKeyStatus.last4})`
-                      : 'Saved securely'
-                    : 'Key needed'}
+                      ? t('settings.savedSecurelyLast4', { last4: activeKeyStatus.last4 })
+                      : t('settings.savedSecurely')
+                    : t('settings.keyNeeded')}
                 </Text>
               </View>
 
@@ -1065,14 +1128,14 @@ export function SettingsScreen({
                 }
                 placeholder={
                   activeKeyStatus.configured
-                    ? 'Enter a new key to replace saved key'
+                    ? t('settings.replaceKeyPlaceholder')
                     : activeProviderMeta.placeholder
                 }
                 placeholderTextColor={theme.colors.textMuted}
                 secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
-                accessibilityLabel={`${activeProviderMeta.name} API Key`}
+                accessibilityLabel={t('settings.apiKeyAria', { provider: activeProviderMeta.name })}
               />
 
               <View style={styles.actionButtonsRow}>
@@ -1085,7 +1148,7 @@ export function SettingsScreen({
                   {busyAction === 'saveKey' ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : null}
-                  <Text style={styles.primaryButtonText}>Save Key</Text>
+                  <Text style={styles.primaryButtonText}>{t('settings.saveKey')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -1098,7 +1161,7 @@ export function SettingsScreen({
                     <ActivityIndicator size="small" color={theme.colors.slate} />
                   ) : null}
                   <Text style={styles.secondaryButtonText}>
-                    {busyAction === 'test' ? 'Testing...' : 'Test Connection'}
+                    {busyAction === 'test' ? t('settings.testing') : t('settings.testConnection')}
                   </Text>
                 </TouchableOpacity>
 
@@ -1112,7 +1175,7 @@ export function SettingsScreen({
                   accessibilityRole="button"
                 >
                   <Trash2 size={14} color={theme.colors.danger} />
-                  <Text style={styles.dangerOutlineText}>Clear Key</Text>
+                  <Text style={styles.dangerOutlineText}>{t('settings.clearKey')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1134,9 +1197,9 @@ export function SettingsScreen({
                   )}
                 </View>
                 <View style={styles.stepHeaderCopy}>
-                  <Text style={styles.stepTitle}>3. Choose model</Text>
+                  <Text style={styles.stepTitle}>{t('settings.step3Title')}</Text>
                   <Text style={styles.stepSubtitle}>
-                    Curated top 6 vision models for {activeProviderMeta.name}.
+                    {t('settings.step3Subtitle', { provider: activeProviderMeta.name })}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -1148,35 +1211,38 @@ export function SettingsScreen({
                   onPress={() => void fetchModelsForProvider(selectedProvider, activeKeyDraft)}
                   disabled={loadingModelsFor === selectedProvider || busyAction !== null}
                   accessibilityRole="button"
-                  accessibilityLabel="Refresh models"
+                  accessibilityLabel={t('settings.refreshModelsAria')}
                 >
                   {loadingModelsFor === selectedProvider ? (
                     <ActivityIndicator size="small" color={theme.colors.slate} />
                   ) : (
                     <RefreshCw size={14} color={theme.colors.slate} />
                   )}
-                  <Text style={styles.refreshButtonText}>Refresh</Text>
+                  <Text style={styles.refreshButtonText}>{t('common.refresh')}</Text>
                 </TouchableOpacity>
               </View>
 
               <View style={styles.modelMetaRow}>
                 {selectedIsRecommended ? (
                   <View style={styles.recommendedPill}>
-                    <Text style={styles.recommendedPillText}>
-                      ★ Recommended for microscope slides
-                    </Text>
+                    <Text style={styles.recommendedPillText}>{t('settings.recommendedBadge')}</Text>
                   </View>
                 ) : null}
                 <Text style={styles.defaultModelText}>
-                  Default: {DEFAULT_MODELS[selectedProvider]}
+                  {t('settings.defaultModelLabel', { model: DEFAULT_MODELS[selectedProvider] })}
                 </Text>
               </View>
 
               {!hasCurrentInGrouped ? (
                 <View style={styles.modelGroup}>
-                  <Text style={styles.modelGroupLabel}>Current Saved Model</Text>
+                  <Text style={styles.modelGroupLabel}>
+                    {t('settings.modelSavedSuffix', { model: currentModel })}
+                  </Text>
                   {renderModelOptionCard(
-                    { id: currentModel, label: `${currentModel} (Saved)` },
+                    {
+                      id: currentModel,
+                      label: t('settings.modelSavedSuffix', { model: currentModel })
+                    },
                     selectedIsRecommended
                   )}
                 </View>
@@ -1184,33 +1250,40 @@ export function SettingsScreen({
 
               {groupedModels.recommended.length > 0 ? (
                 <View style={styles.modelGroup}>
-                  <Text style={styles.modelGroupLabel}>Recommended for Microscope</Text>
+                  <Text style={styles.modelGroupLabel}>{t('settings.recommendedGroup')}</Text>
                   {groupedModels.recommended.map((option) => renderModelOptionCard(option, true))}
                 </View>
               ) : null}
 
               {groupedModels.other.length > 0 ? (
                 <View style={styles.modelGroup}>
-                  <Text style={styles.modelGroupLabel}>Other Models</Text>
+                  <Text style={styles.modelGroupLabel}>{t('settings.otherModelsGroup')}</Text>
                   {groupedModels.other.map((option) => renderModelOptionCard(option, false))}
                 </View>
               ) : null}
 
               <Text style={styles.modelSourceNote}>
                 {loadingModelsFor === selectedProvider
-                  ? `Fetching live models from ${activeProviderMeta.name}...`
+                  ? t('settings.fetchingModels', { provider: activeProviderMeta.name })
                   : modelErrors[selectedProvider]
-                    ? `Using suggested models (${modelErrors[selectedProvider]})`
+                    ? t('settings.usingSuggestedError', {
+                        error: modelErrors[selectedProvider] ?? ''
+                      })
                     : modelSources[selectedProvider] === 'live'
-                      ? `Showing ${groupedModels.recommended.length + groupedModels.other.length} top models from ${activeProviderMeta.name}.`
+                      ? t('settings.showingTopModels', {
+                          count: groupedModels.recommended.length + groupedModels.other.length,
+                          provider: activeProviderMeta.name
+                        })
                       : activeKeyStatus.configured || activeKeyDraft.trim().length > 0
-                        ? 'Showing suggested models — tap Refresh to query the provider.'
-                        : `${activeProviderMeta.name} requires an API key to list live models. Showing suggested defaults.`}
+                        ? t('settings.showingSuggestedConfigured')
+                        : t('settings.showingSuggestedNoKey', {
+                            provider: activeProviderMeta.name
+                          })}
               </Text>
 
               {selectedProvider === 'openai' && groupedModels.recommended.length === 0 ? (
                 <View style={styles.tipBanner}>
-                  <Text style={styles.tipText}>{OPENAI_MICROSCOPE_TIP}</Text>
+                  <Text style={styles.tipText}>{t('settings.openaiTip')}</Text>
                 </View>
               ) : null}
 
@@ -1236,12 +1309,10 @@ export function SettingsScreen({
 
             {/* Explorer Age Level */}
             <View style={styles.stepCard}>
-              <Text style={styles.stepTitle}>Explanation Age Level</Text>
-              <Text style={styles.stepSubtitle}>
-                Tunes AI Discovery vocabulary and curiosity prompts.
-              </Text>
+              <Text style={styles.stepTitle}>{t('settings.ageLevelLabel')}</Text>
+              <Text style={styles.stepSubtitle}>{t('age.groupLabel')}</Text>
               <View style={styles.ageRow}>
-                {AGE_LEVELS.map(({ value, label }) => {
+                {AGE_LEVELS.map(({ value, labelKey }) => {
                   const selected = settings.ageLevel === value;
                   return (
                     <TouchableOpacity
@@ -1253,7 +1324,7 @@ export function SettingsScreen({
                       accessibilityState={{ selected }}
                     >
                       <Text style={[styles.ageChipText, selected && styles.ageChipTextSelected]}>
-                        {label}
+                        {t(labelKey)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -1268,13 +1339,11 @@ export function SettingsScreen({
           <View style={styles.sectionStack}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionHeaderCopy}>
-                <Text style={styles.sectionTitle}>Local Device Storage</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Photos, videos, notes, and Quests stay 100% offline on this device.
-                </Text>
+                <Text style={styles.sectionTitle}>{t('settings.storageHeading')}</Text>
+                <Text style={styles.sectionSubtitle}>{t('settings.storageSubtitle')}</Text>
               </View>
               <View style={styles.localPill}>
-                <Text style={styles.localPillText}>Active</Text>
+                <Text style={styles.localPillText}>{t('settings.languageCurrentBadge')}</Text>
               </View>
             </View>
 
@@ -1298,19 +1367,19 @@ export function SettingsScreen({
                   <Text style={styles.statValue}>
                     {workspaceInfo?.specimenCount ?? storageStats.total}
                   </Text>
-                  <Text style={styles.statLabel}>Specimens</Text>
+                  <Text style={styles.statLabel}>{t('settings.exportSpecimensStat')}</Text>
                 </View>
                 <View style={styles.statBox}>
                   <Text style={styles.statValue}>{storageStats.photos}</Text>
-                  <Text style={styles.statLabel}>Photos</Text>
+                  <Text style={styles.statLabel}>{t('settings.exportPhotosStat')}</Text>
                 </View>
                 <View style={styles.statBox}>
                   <Text style={styles.statValue}>{storageStats.videos}</Text>
-                  <Text style={styles.statLabel}>Videos</Text>
+                  <Text style={styles.statLabel}>{t('settings.exportVideosStat')}</Text>
                 </View>
                 <View style={styles.statBox}>
                   <Text style={styles.statValue}>{storageStats.aiIdentified}</Text>
-                  <Text style={styles.statLabel}>AI Analyzed</Text>
+                  <Text style={styles.statLabel}>{t('settings.exportAiStat')}</Text>
                 </View>
               </View>
 
@@ -1326,7 +1395,7 @@ export function SettingsScreen({
                   ) : (
                     <FileText size={16} color="#FFFFFF" />
                   )}
-                  <Text style={styles.primaryButtonText}>Export Summary</Text>
+                  <Text style={styles.primaryButtonText}>{t('settings.exportSummary')}</Text>
                 </TouchableOpacity>
 
                 {exportedSummary ? (
@@ -1335,7 +1404,7 @@ export function SettingsScreen({
                     onPress={() => void handleShareSummary()}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.secondaryButtonText}>Share Summary</Text>
+                    <Text style={styles.secondaryButtonText}>{t('notebook.share')}</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -1343,9 +1412,9 @@ export function SettingsScreen({
 
             {exportedSummary ? (
               <View style={styles.stepCardMuted}>
-                <Text style={styles.stepTitle}>Spoiler-Safe Workspace Summary</Text>
+                <Text style={styles.stepTitle}>{t('settings.exportSummary')}</Text>
                 <Text style={styles.summaryPre} selectable>
-                  {buildExportSummaryText(exportedSummary)}
+                  {buildExportSummaryText(exportedSummary, locale)}
                 </Text>
               </View>
             ) : null}
@@ -1353,10 +1422,10 @@ export function SettingsScreen({
             <View style={styles.cloudStubCard} accessibilityState={{ disabled: true }}>
               <View style={styles.inlineRow}>
                 <Cloud size={18} color={theme.colors.textMuted} />
-                <Text style={styles.cloudStubTitle}>Max-Scope Cloud Sync (Coming Soon)</Text>
+                <Text style={styles.cloudStubTitle}>{t('settings.cloudSyncSoon')}</Text>
               </View>
               <View style={styles.disabledPill}>
-                <Text style={styles.disabledPillText}>Disabled</Text>
+                <Text style={styles.disabledPillText}>{t('common.disabled')}</Text>
               </View>
             </View>
 
@@ -1386,14 +1455,14 @@ export function SettingsScreen({
           <View style={styles.sectionStack}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionHeaderCopy}>
-                <Text style={styles.sectionTitle}>Parent / Teacher Lock</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Protect API keys, model choices, and storage tools with a salted 4-digit PIN.
-                </Text>
+                <Text style={styles.sectionTitle}>{t('settings.securityHeading')}</Text>
+                <Text style={styles.sectionSubtitle}>{t('settings.securitySubtitle')}</Text>
               </View>
               <View style={settings.pinEnabled ? styles.pinOnPill : styles.byokPill}>
                 <Text style={settings.pinEnabled ? styles.pinOnPillText : styles.byokPillText}>
-                  {settings.pinEnabled ? 'PIN Enabled' : 'Unlocked'}
+                  {settings.pinEnabled
+                    ? t('settings.pinEnabledBadge')
+                    : t('settings.unlockedBadge')}
                 </Text>
               </View>
             </View>
@@ -1402,47 +1471,44 @@ export function SettingsScreen({
               <>
                 <View style={styles.autoLockNote}>
                   <Lock size={16} color="#92400E" />
-                  <Text style={styles.autoLockNoteText}>
-                    Settings re-lock automatically whenever you leave Settings or switch away from
-                    Max-Scope.
-                  </Text>
+                  <Text style={styles.autoLockNoteText}>{t('settings.pinRelockNoteMobile')}</Text>
                 </View>
 
                 {/* Change PIN */}
                 <View style={styles.stepCard}>
-                  <Text style={styles.stepTitle}>Change PIN</Text>
+                  <Text style={styles.stepTitle}>{t('settings.pinChangeHeader')}</Text>
                   <TextInput
                     style={styles.pinInput}
                     value={currentPinForChange}
                     onChangeText={(value) => setCurrentPinForChange(sanitizePinInput(value))}
-                    placeholder="Current 4-digit PIN"
+                    placeholder={t('settings.pinInputAria')}
                     placeholderTextColor={theme.colors.textMuted}
                     keyboardType="number-pad"
                     secureTextEntry
                     maxLength={4}
-                    accessibilityLabel="Current 4-digit PIN"
+                    accessibilityLabel={t('settings.pinInputAria')}
                   />
                   <TextInput
                     style={styles.pinInput}
                     value={newPin}
                     onChangeText={(value) => setNewPin(sanitizePinInput(value))}
-                    placeholder="New 4-digit PIN"
+                    placeholder={t('settings.newPinLabel')}
                     placeholderTextColor={theme.colors.textMuted}
                     keyboardType="number-pad"
                     secureTextEntry
                     maxLength={4}
-                    accessibilityLabel="New 4-digit PIN"
+                    accessibilityLabel={t('settings.newPinLabel')}
                   />
                   <TextInput
                     style={styles.pinInput}
                     value={confirmPin}
                     onChangeText={(value) => setConfirmPin(sanitizePinInput(value))}
-                    placeholder="Confirm new 4-digit PIN"
+                    placeholder={t('settings.confirmPinLabel')}
                     placeholderTextColor={theme.colors.textMuted}
                     keyboardType="number-pad"
                     secureTextEntry
                     maxLength={4}
-                    accessibilityLabel="Confirm new 4-digit PIN"
+                    accessibilityLabel={t('settings.confirmPinLabel')}
                   />
                   <TouchableOpacity
                     style={[styles.indigoButton, busyAction !== null && styles.disabled]}
@@ -1450,26 +1516,24 @@ export function SettingsScreen({
                     disabled={busyAction !== null}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.primaryButtonText}>Update PIN</Text>
+                    <Text style={styles.primaryButtonText}>{t('settings.updatePin')}</Text>
                   </TouchableOpacity>
                 </View>
 
                 {/* Disable PIN */}
                 <View style={styles.stepCardMuted}>
-                  <Text style={styles.stepTitle}>Disable PIN Lock</Text>
-                  <Text style={styles.stepSubtitle}>
-                    Enter your current 4-digit PIN to remove the Settings lock.
-                  </Text>
+                  <Text style={styles.stepTitle}>{t('settings.disablePinLock')}</Text>
+                  <Text style={styles.stepSubtitle}>{t('settings.pinInputAria')}</Text>
                   <TextInput
                     style={styles.pinInput}
                     value={currentPinForDisable}
                     onChangeText={(value) => setCurrentPinForDisable(sanitizePinInput(value))}
-                    placeholder="Current 4-digit PIN"
+                    placeholder={t('settings.pinInputAria')}
                     placeholderTextColor={theme.colors.textMuted}
                     keyboardType="number-pad"
                     secureTextEntry
                     maxLength={4}
-                    accessibilityLabel="PIN to disable lock"
+                    accessibilityLabel={t('settings.pinInputAria')}
                   />
                   <TouchableOpacity
                     style={[styles.secondaryButton, busyAction !== null && styles.disabled]}
@@ -1477,13 +1541,13 @@ export function SettingsScreen({
                     disabled={busyAction !== null}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.secondaryButtonText}>Disable PIN Lock</Text>
+                    <Text style={styles.secondaryButtonText}>{t('settings.disablePinLock')}</Text>
                   </TouchableOpacity>
                 </View>
 
                 {/* Reset PIN & Clear API Keys */}
                 <View style={styles.stepCardMuted}>
-                  <Text style={styles.stepTitle}>Forgot PIN / Emergency Reset</Text>
+                  <Text style={styles.stepTitle}>{t('settings.forgotPin')}</Text>
                   {!showResetConfirm ? (
                     <TouchableOpacity
                       style={styles.dangerOutlineButton}
@@ -1492,17 +1556,15 @@ export function SettingsScreen({
                       accessibilityRole="button"
                     >
                       <AlertTriangle size={15} color={theme.colors.danger} />
-                      <Text style={styles.dangerOutlineText}>
-                        Reset PIN &amp; Clear Saved API Keys
-                      </Text>
+                      <Text style={styles.dangerOutlineText}>{t('settings.resetPinButton')}</Text>
                     </TouchableOpacity>
                   ) : (
                     <View style={styles.resetWarningBox}>
                       <Text style={styles.resetWarningTitle}>
-                        This will permanently clear all saved API keys.
+                        {t('settings.resetPinWarningTitle')}
                       </Text>
                       <Text style={styles.resetWarningBody}>
-                        Your photos, videos, notes, and Science Quests remain safe locally.
+                        {t('settings.resetPinWarningBody')}
                       </Text>
                       <View style={styles.actionButtonsRow}>
                         <TouchableOpacity
@@ -1511,7 +1573,7 @@ export function SettingsScreen({
                           disabled={busyAction !== null}
                           accessibilityRole="button"
                         >
-                          <Text style={styles.secondaryButtonText}>Cancel</Text>
+                          <Text style={styles.secondaryButtonText}>{t('common.cancel')}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[styles.dangerButton, busyAction !== null && styles.disabled]}
@@ -1519,7 +1581,7 @@ export function SettingsScreen({
                           disabled={busyAction !== null}
                           accessibilityRole="button"
                         >
-                          <Text style={styles.primaryButtonText}>Confirm Reset</Text>
+                          <Text style={styles.primaryButtonText}>{t('settings.resetPinConfirm')}</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -1528,31 +1590,29 @@ export function SettingsScreen({
               </>
             ) : (
               <View style={styles.stepCard}>
-                <Text style={styles.stepTitle}>Enable 4-Digit PIN Lock</Text>
-                <Text style={styles.stepSubtitle}>
-                  Your PIN is hashed locally with a random salt before saving.
-                </Text>
+                <Text style={styles.stepTitle}>{t('settings.pinSetHeader')}</Text>
+                <Text style={styles.stepSubtitle}>{t('settings.securitySubtitle')}</Text>
                 <TextInput
                   style={styles.pinInput}
                   value={newPin}
                   onChangeText={(value) => setNewPin(sanitizePinInput(value))}
-                  placeholder="New 4-digit PIN"
+                  placeholder={t('settings.newPinLabel')}
                   placeholderTextColor={theme.colors.textMuted}
                   keyboardType="number-pad"
                   secureTextEntry
                   maxLength={4}
-                  accessibilityLabel="New 4-digit PIN"
+                  accessibilityLabel={t('settings.newPinLabel')}
                 />
                 <TextInput
                   style={styles.pinInput}
                   value={confirmPin}
                   onChangeText={(value) => setConfirmPin(sanitizePinInput(value))}
-                  placeholder="Confirm 4-digit PIN"
+                  placeholder={t('settings.confirmPinLabel')}
                   placeholderTextColor={theme.colors.textMuted}
                   keyboardType="number-pad"
                   secureTextEntry
                   maxLength={4}
-                  accessibilityLabel="Confirm 4-digit PIN"
+                  accessibilityLabel={t('settings.confirmPinLabel')}
                 />
                 <TouchableOpacity
                   style={[styles.indigoButton, busyAction !== null && styles.disabled]}
@@ -1563,7 +1623,7 @@ export function SettingsScreen({
                   {busyAction === 'enablePin' ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : null}
-                  <Text style={styles.primaryButtonText}>Enable PIN Lock</Text>
+                  <Text style={styles.primaryButtonText}>{t('settings.enablePinLock')}</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -1583,6 +1643,78 @@ export function SettingsScreen({
                   }
                 >
                   {securityStatus.message}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* TAB 4: Language */}
+        {activeTab === 'language' ? (
+          <View style={styles.sectionStack}>
+            <View style={styles.sectionHeaderRow}>
+              <View style={styles.sectionHeaderCopy}>
+                <Text style={styles.sectionTitle}>{t('settings.languageHeading')}</Text>
+                <Text style={styles.sectionSubtitle}>{t('settings.languageSubtitle')}</Text>
+              </View>
+            </View>
+
+            <View style={styles.stepCard}>
+              {SUPPORTED_LOCALES.map((item) => {
+                const selected = settings.language === item.code;
+                return (
+                  <TouchableOpacity
+                    key={item.code}
+                    style={[styles.modelCard, selected && styles.modelCardSelected]}
+                    onPress={() => void handleSelectLanguage(item.code)}
+                    disabled={busyAction !== null}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${item.nativeName} (${item.englishName})`}
+                  >
+                    <View style={styles.modelCardCopy}>
+                      <View style={styles.inlineRow}>
+                        <Text style={styles.modelCardLabel}>{item.nativeName}</Text>
+                        {item.dir === 'rtl' ? (
+                          <View style={styles.byokPill}>
+                            <Text style={styles.byokPillText}>{t('settings.languageRtlBadge')}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text style={styles.modelCardId}>{item.englishName}</Text>
+                    </View>
+                    {selected ? (
+                      <View style={styles.selectedPill}>
+                        <Text style={styles.selectedPillText}>
+                          {t('settings.languageCurrentBadge')}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.autoLockNote}>
+              <Globe size={16} color="#92400E" />
+              <Text style={styles.autoLockNoteText}>{t('settings.languageNote')}</Text>
+            </View>
+
+            {languageStatus ? (
+              <View
+                style={[
+                  styles.statusBanner,
+                  languageStatus.kind === 'success' ? styles.statusSuccess : styles.statusError
+                ]}
+              >
+                <Text
+                  style={
+                    languageStatus.kind === 'success'
+                      ? styles.statusSuccessText
+                      : styles.statusErrorText
+                  }
+                >
+                  {languageStatus.message}
                 </Text>
               </View>
             ) : null}

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PinRequiredError } from '@shared/errors';
+import { localizeQuest, t } from '@shared/i18n';
 import { curateProviderModels } from '@shared/model-catalog';
 import {
   IPC_CHANNELS,
@@ -74,6 +75,24 @@ export interface IpcController {
   unlockSettings(pin: string): Promise<boolean>;
   lockSettings(): void;
   isSettingsUnlocked(): boolean;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function assertObjectPayload<T>(value: unknown, label: string): T {
+  if (!isPlainObject(value)) {
+    throw new Error(`Invalid payload for ${label}.`);
+  }
+  return value as T;
+}
+
+function assertNonEmptyId(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`${label} is required.`);
+  }
+  return value.trim();
 }
 
 async function resolveImagePayload(
@@ -167,6 +186,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     if (payload.ageLevel !== undefined) {
       await configStore.setAgeLevel(payload.ageLevel);
     }
+    if (payload.language !== undefined) {
+      await configStore.setLanguage(payload.language);
+    }
     if (payload.activeProvider !== undefined) {
       await configStore.setActiveProvider(payload.activeProvider);
     }
@@ -184,13 +206,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
   });
 
   register(IPC_CHANNELS.SETTINGS_SAVE_API_KEY, async (input: unknown) => {
-    const payload = input as SaveApiKeyInput;
+    const payload = assertObjectPayload<SaveApiKeyInput>(input, 'saveApiKey');
     await requirePin(payload.pin);
     return configStore.setApiKey(payload.provider, payload.apiKey);
   });
 
   register(IPC_CHANNELS.SETTINGS_CLEAR_API_KEY, async (input: unknown) => {
-    const payload = input as ClearApiKeyInput;
+    const payload = assertObjectPayload<ClearApiKeyInput>(input, 'clearApiKey');
     await requirePin(payload.pin);
     return configStore.clearApiKey(payload.provider);
   });
@@ -205,7 +227,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
   });
 
   register(IPC_CHANNELS.PIN_ENABLE, async (input: unknown) => {
-    const payload = input as PinEnableInput;
+    const payload = assertObjectPayload<PinEnableInput>(input, 'enablePin');
     if (await configStore.isPinEnabled()) {
       await requirePin(payload.currentPin);
     }
@@ -231,8 +253,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
 
   register(IPC_CHANNELS.WORKSPACE_CHOOSE_FOLDER, async (pin?: unknown): Promise<WorkspaceInfo | null> => {
     await requirePin(typeof pin === 'string' ? pin : undefined);
+    const settings = await configStore.getSettingsView();
     const result = await dialog.showOpenDialog({
-      title: 'Choose Max-Scope Workspace Folder',
+      title: t(settings.language, 'dialog.chooseWorkspaceTitle'),
       properties: ['openDirectory', 'createDirectory']
     });
     if (result.canceled || result.filePaths.length === 0) {
@@ -252,7 +275,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
   });
 
   register(IPC_CHANNELS.SYSTEM_SHOW_ITEM_IN_FOLDER, async (specimenId: unknown) => {
-    const id = String(specimenId);
+    const id = assertNonEmptyId(specimenId, 'Specimen ID');
     const specimen = await storage.getSpecimen(id);
     if (!specimen) {
       throw new Error(`Specimen not found: ${id}`);
@@ -271,21 +294,22 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     storage.listSpecimens(filter as SpecimenFilter | undefined)
   );
   register(IPC_CHANNELS.MEDIA_GET_SPECIMEN, (id: unknown) =>
-    storage.getSpecimen(String(id))
+    storage.getSpecimen(assertNonEmptyId(id, 'Specimen ID'))
   );
   register(IPC_CHANNELS.MEDIA_UPDATE_SPECIMEN, (id: unknown, patch: unknown) =>
-    storage.updateSpecimen(String(id), patch as SpecimenPatch)
+    storage.updateSpecimen(assertNonEmptyId(id, 'Specimen ID'), patch as SpecimenPatch)
   );
   register(IPC_CHANNELS.MEDIA_DELETE_SPECIMEN, (id: unknown) =>
-    storage.deleteSpecimen(String(id))
+    storage.deleteSpecimen(assertNonEmptyId(id, 'Specimen ID'))
   );
 
   // AI Discovery
   register(IPC_CHANNELS.AI_IDENTIFY_SPECIMEN, async (input: unknown): Promise<Specimen> => {
-    const payload = input as IdentifySpecimenIpcInput;
-    const specimen = await storage.getSpecimen(payload.specimenId);
+    const payload = assertObjectPayload<IdentifySpecimenIpcInput>(input, 'identifySpecimen');
+    const specimenId = assertNonEmptyId(payload.specimenId, 'Specimen ID');
+    const specimen = await storage.getSpecimen(specimenId);
     if (!specimen) {
-      throw new Error(`Specimen not found: ${payload.specimenId}`);
+      throw new Error(`Specimen not found: ${specimenId}`);
     }
 
     const settings = await configStore.getSettingsView();
@@ -302,13 +326,20 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     );
 
     const ageLevel = payload.ageLevel ?? settings.ageLevel;
+    const locale = payload.locale ?? settings.language;
     const userGuess = payload.userGuess?.trim() || undefined;
     const result = await provider.identifySpecimen({
       imageBase64,
       mimeType,
       ageLevel,
+      locale,
       ...(userGuess ? { userGuess } : {})
     });
+
+    const latest = await storage.getSpecimen(specimen.id);
+    if (!latest) {
+      throw new Error('Specimen was deleted before analysis finished.');
+    }
 
     const revealed =
       payload.revealImmediately === true || !userGuess || Boolean(result.guessCorrect);
@@ -317,6 +348,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
       provider: providerKind,
       model,
       ageLevel,
+      language: locale,
       title: result.title,
       identification: result.identification,
       confidence: result.confidence,
@@ -331,19 +363,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     };
 
     const shouldAutoTitle =
-      revealed && !specimen.title.trim() && result.title.trim().length > 0;
+      revealed && !latest.title.trim() && result.title.trim().length > 0;
 
-    return storage.updateSpecimen(specimen.id, {
+    return storage.updateSpecimen(latest.id, {
       aiAnalysis,
       ...(shouldAutoTitle ? { title: result.title.trim() } : {})
     });
   });
 
   register(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, async (input: unknown): Promise<Specimen> => {
-    const payload = input as FollowUpChatIpcInput;
-    const specimen = await storage.getSpecimen(payload.specimenId);
+    const payload = assertObjectPayload<FollowUpChatIpcInput>(input, 'followUpChat');
+    const specimenId = assertNonEmptyId(payload.specimenId, 'Specimen ID');
+    const question = typeof payload.question === 'string' ? payload.question.trim() : '';
+    if (!question) {
+      throw new Error('Follow-up question cannot be empty.');
+    }
+
+    const specimen = await storage.getSpecimen(specimenId);
     if (!specimen) {
-      throw new Error(`Specimen not found: ${payload.specimenId}`);
+      throw new Error(`Specimen not found: ${specimenId}`);
     }
 
     const settings = await configStore.getSettingsView();
@@ -352,6 +390,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     const provider = createAIProvider(providerKind, apiKey, settings.models[providerKind], fetchImpl);
 
     const ageLevel = payload.ageLevel ?? settings.ageLevel;
+    const locale = payload.locale ?? settings.language;
     const isRevealed = specimen.aiAnalysis?.revealed === true;
     const specimenTitle = isRevealed
       ? specimen.title.trim() || specimen.aiAnalysis!.title
@@ -360,13 +399,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
       ? specimen.aiAnalysis!.summary
       : specimen.notes.trim() || 'Observed under the microscope.';
 
-    const question = payload.question.trim();
     const response = await provider.followUpChat({
       specimenTitle,
       analysisSummary,
       history: specimen.chatHistory,
       question,
       ageLevel,
+      locale,
       ...(payload.imageBase64?.trim()
         ? {
             imageBase64: payload.imageBase64.trim(),
@@ -374,6 +413,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
           }
         : {})
     });
+
+    const latest = await storage.getSpecimen(specimen.id);
+    if (!latest) {
+      throw new Error('Specimen was deleted before reply finished.');
+    }
 
     const now = new Date().toISOString();
     const userMessage: ChatMessage = {
@@ -389,18 +433,19 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
       createdAt: new Date().toISOString()
     };
 
-    return storage.updateSpecimen(specimen.id, {
-      chatHistory: [...specimen.chatHistory, userMessage, assistantMessage]
+    return storage.updateSpecimen(latest.id, {
+      chatHistory: [...latest.chatHistory, userMessage, assistantMessage]
     });
   });
 
   register(
     IPC_CHANNELS.AI_VERIFY_QUEST_STEP,
     async (input: unknown): Promise<VerifyQuestStepIpcResult> => {
-      const payload = input as VerifyQuestStepIpcInput;
-      const specimen = await storage.getSpecimen(payload.specimenId);
+      const payload = assertObjectPayload<VerifyQuestStepIpcInput>(input, 'verifyQuestStep');
+      const specimenId = assertNonEmptyId(payload.specimenId, 'Specimen ID');
+      const specimen = await storage.getSpecimen(specimenId);
       if (!specimen) {
-        throw new Error(`Specimen not found: ${payload.specimenId}`);
+        throw new Error(`Specimen not found: ${specimenId}`);
       }
 
       const quests = await storage.listQuests();
@@ -430,12 +475,17 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
         payload.mimeType
       );
 
+      const locale = payload.locale ?? settings.language;
+      const localizedQuest = localizeQuest(quest, locale);
+      const localizedStep = localizedQuest.steps.find((item) => item.id === step.id) ?? step;
+
       const result = await provider.verifyQuestStep({
         imageBase64,
         mimeType,
-        questTitle: quest.title,
-        stepPrompt: step.prompt,
-        ageLevel: payload.ageLevel ?? settings.ageLevel
+        questTitle: localizedQuest.title,
+        stepPrompt: localizedStep.prompt,
+        ageLevel: payload.ageLevel ?? settings.ageLevel,
+        locale
       });
 
       if (!result.matches) {
@@ -485,7 +535,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
   );
 
   register(IPC_CHANNELS.AI_TEST_CONNECTION, async (input: unknown) => {
-    const payload = input as TestConnectionIpcInput;
+    const payload = assertObjectPayload<TestConnectionIpcInput>(input, 'testConnection');
     await requirePin(payload.pin);
 
     const settings = await configStore.getSettingsView();
@@ -505,7 +555,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
   });
 
   register(IPC_CHANNELS.AI_LIST_MODELS, async (input: unknown): Promise<ListModelsIpcResult> => {
-    const payload = input as ListModelsIpcInput;
+    const payload = assertObjectPayload<ListModelsIpcInput>(input, 'listModels');
     await requirePin(payload.pin);
 
     const fallback = [...FALLBACK_MODELS[payload.provider]];

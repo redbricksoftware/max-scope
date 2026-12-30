@@ -11,6 +11,7 @@ function makeSettings(overrides: Partial<AppSettingsView> = {}): AppSettingsView
     workspacePath: '/Users/kid/Documents/Max-Scope',
     workspaceName: 'Max-Scope',
     ageLevel: '6-9',
+    language: 'en',
     activeProvider: 'anthropic',
     models: { ...DEFAULT_MODELS },
     apiKeys: {
@@ -619,7 +620,7 @@ describe('SettingsModal', () => {
     expect(screen.getByText('Workspace Storage')).toBeInTheDocument();
   });
 
-  it('renders 3-step AI flow, active summary banner, and immediately activates any clicked provider', async () => {
+  it('renders 3-step AI flow, active summary banner, does not hijack active provider on unconfigured click, and activates on Save Key', async () => {
     const initial = makeSettings({
       activeProvider: 'gemini',
       apiKeys: {
@@ -628,8 +629,17 @@ describe('SettingsModal', () => {
         openai: { configured: false }
       }
     });
-    const afterOpenAI = { ...initial, activeProvider: 'openai' as const };
-    mocks.updateSettings.mockResolvedValue(afterOpenAI);
+    const afterOpenAISave = {
+      ...initial,
+      activeProvider: 'gemini' as const,
+      apiKeys: {
+        ...initial.apiKeys,
+        openai: { configured: true, last4: '9999' }
+      }
+    };
+    const afterOpenAIActivate = { ...afterOpenAISave, activeProvider: 'openai' as const };
+    mocks.saveApiKey.mockResolvedValue(afterOpenAISave);
+    mocks.updateSettings.mockResolvedValue(afterOpenAIActivate);
 
     const onSettingsUpdated = vi.fn();
     const { rerender } = render(
@@ -648,31 +658,81 @@ describe('SettingsModal', () => {
     expect(screen.getByRole('button', { name: /Google/i })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Selected')).toBeInTheDocument();
 
-    // Clicking unconfigured OpenAI immediately selects AND persists it as activeProvider
+    // Clicking unconfigured OpenAI previews it WITHOUT overwriting active configured Google
     fireEvent.click(screen.getByRole('button', { name: /OpenAI/i }));
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('OpenAI API Key')).toBeInTheDocument();
+    expect(screen.getByText('2. OpenAI API key')).toBeInTheDocument();
+    expect(screen.getByText(/keep using/i)).toBeInTheDocument();
+
+    // Saving a key for OpenAI immediately activates it
+    fireEvent.change(screen.getByLabelText('OpenAI API Key'), {
+      target: { value: 'sk-openai-new-9999' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Key' }));
     await waitFor(() => {
+      expect(mocks.saveApiKey).toHaveBeenCalledWith({
+        provider: 'openai',
+        apiKey: 'sk-openai-new-9999',
+        pin: undefined
+      });
       expect(mocks.updateSettings).toHaveBeenCalledWith(
         { activeProvider: 'openai' },
         undefined
       );
-      expect(onSettingsUpdated).toHaveBeenCalledWith(afterOpenAI);
+      expect(onSettingsUpdated).toHaveBeenCalledWith(afterOpenAIActivate);
     });
 
     rerender(
       <SettingsModal
         isOpen={true}
-        settings={afterOpenAI}
+        settings={afterOpenAIActivate}
         onClose={vi.fn()}
         onSettingsUpdated={onSettingsUpdated}
       />
     );
-
-    expect(screen.getByLabelText('OpenAI API Key')).toBeInTheDocument();
-    expect(screen.getByText('2. OpenAI API key')).toBeInTheDocument();
-    expect(screen.getByText(/add an API key in Step 2/i)).toBeInTheDocument();
+    expect(screen.getByText(/Using OpenAI/i)).toBeInTheDocument();
   });
 
-  it('keeps selected provider card aligned with activeProvider (defaults to Anthropic on fresh settings)', () => {
+  it('supports changing an existing PIN when unlocked', async () => {
+    const locked = makeSettings({ pinEnabled: true });
+    mocks.verifyPin.mockResolvedValue(true);
+    mocks.enablePin.mockResolvedValue(locked);
+
+    render(
+      <SettingsModal
+        isOpen={true}
+        settings={locked}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+        initialSection="security"
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Enter 4-digit PIN'), { target: { value: '1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Update PIN' })).toBeInTheDocument();
+    });
+
+    // Validation: mismatch rejected
+    fireEvent.change(screen.getByLabelText('New 4-digit PIN'), { target: { value: '5678' } });
+    fireEvent.change(screen.getByLabelText('Confirm 4-digit PIN'), { target: { value: '9999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update PIN' }));
+    expect(screen.getByText(/PINs do not match/i)).toBeInTheDocument();
+    expect(mocks.enablePin).not.toHaveBeenCalled();
+
+    // Valid update sends currentPin and newPin
+    fireEvent.change(screen.getByLabelText('Confirm 4-digit PIN'), { target: { value: '5678' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update PIN' }));
+    await waitFor(() => {
+      expect(mocks.enablePin).toHaveBeenCalledWith({ newPin: '5678', currentPin: '1234' });
+      expect(screen.getByText(/Parent\/Teacher PIN updated/i)).toBeInTheDocument();
+    });
+  });
+
+  it('keeps selected provider card aligned with activeProvider when opening Settings', () => {
     const { rerender } = render(
       <SettingsModal
         isOpen={true}
@@ -690,8 +750,30 @@ describe('SettingsModal', () => {
 
     rerender(
       <SettingsModal
+        isOpen={false}
+        settings={makeSettings({
+          activeProvider: 'gemini',
+          apiKeys: {
+            anthropic: { configured: false },
+            gemini: { configured: true, last4: '2222' },
+            openai: { configured: false }
+          }
+        })}
+        onClose={vi.fn()}
+        onSettingsUpdated={vi.fn()}
+      />
+    );
+    rerender(
+      <SettingsModal
         isOpen={true}
-        settings={makeSettings({ activeProvider: 'gemini' })}
+        settings={makeSettings({
+          activeProvider: 'gemini',
+          apiKeys: {
+            anthropic: { configured: false },
+            gemini: { configured: true, last4: '2222' },
+            openai: { configured: false }
+          }
+        })}
         onClose={vi.fn()}
         onSettingsUpdated={vi.fn()}
       />
@@ -793,7 +875,7 @@ describe('SettingsModal', () => {
   });
 
   it('groups recommended and other models in the dropdown with a badge for Anthropic and Google', () => {
-    const { rerender } = render(
+    render(
       <SettingsModal
         isOpen={true}
         settings={makeSettings({ activeProvider: 'anthropic' })}
@@ -809,14 +891,7 @@ describe('SettingsModal', () => {
     expect(anthropicSelect.querySelector('optgroup[label="Other Models"]')).not.toBeNull();
     expect(screen.getByText(/Recommended for microscope slides/i)).toBeInTheDocument();
 
-    rerender(
-      <SettingsModal
-        isOpen={true}
-        settings={makeSettings({ activeProvider: 'gemini' })}
-        onClose={vi.fn()}
-        onSettingsUpdated={vi.fn()}
-      />
-    );
+    fireEvent.click(screen.getByRole('button', { name: /Google/i }));
 
     const geminiSelect = screen.getByLabelText('Google Model');
     expect(

@@ -63,6 +63,7 @@ function makeSettings(overrides: Partial<AppSettingsView> = {}): AppSettingsView
     workspacePath: '/tmp/Max-Scope',
     workspaceName: 'Max-Scope',
     ageLevel: '10-13',
+    language: 'en',
     activeProvider: 'anthropic',
     models: {
       anthropic: 'claude-sonnet-4-20250514',
@@ -367,6 +368,7 @@ describe('FieldNotebookView', () => {
         imageBase64: '',
         mimeType: 'image/jpeg',
         ageLevel: '14+',
+        locale: 'en',
         revealImmediately: true
       });
     });
@@ -771,5 +773,142 @@ describe('App view wiring', () => {
       within(screen.getByRole('navigation')).getByRole('button', { name: /live scope/i })
     );
     expect(screen.queryByText(/Find a fuzzy yarn fiber/i)).not.toBeInTheDocument();
+  });
+
+  it('recovers from startup load error via Try Again and navigates from empty Notebook to Live Scope', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: {
+        enumerateDevices: vi.fn(async () => []),
+        getUserMedia: vi.fn(async () => {
+          throw new Error('No camera');
+        }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      },
+      configurable: true,
+      writable: true
+    });
+
+    api = createMockApi({
+      getSettings: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Disk temporarily busy'))
+        .mockResolvedValue(makeSettings({ pinEnabled: true }))
+    });
+    Object.defineProperty(window, 'maxScope', { value: api, configurable: true, writable: true });
+
+    render(<App />);
+    expect(await screen.findByText(/Unable to load Max-Scope/i)).toBeInTheDocument();
+    expect(screen.getByText('Disk temporarily busy')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Field Notebook/i })).toBeInTheDocument();
+    });
+
+    // Empty Field Notebook shows Open Live Scope CTA
+    fireEvent.click(screen.getByRole('button', { name: /Field Notebook/i }));
+    expect(screen.getByText(/Your Field Notebook is empty/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Live Scope' }));
+    expect(await screen.findByText(/No Camera Detected/i)).toBeInTheDocument();
+
+    // Clicking folder badge while PIN enabled opens Settings directly on Storage tab
+    fireEvent.click(screen.getByRole('button', { name: /Max-Scope/i }));
+    expect(screen.getByText(/Enter your Parent\/Teacher PIN to switch workspace folders/i)).toBeInTheDocument();
+  });
+
+  it('shows and dismisses loadError banner when updateSettings or chooseWorkspaceFolder rejects', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: {
+        enumerateDevices: vi.fn(async () => []),
+        getUserMedia: vi.fn(async () => {
+          throw new Error('No camera');
+        }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      },
+      configurable: true,
+      writable: true
+    });
+
+    api = createMockApi({
+      updateSettings: vi.fn().mockRejectedValueOnce(new Error('Depth save failed')),
+      chooseWorkspaceFolder: vi.fn().mockRejectedValueOnce(new Error('Folder denied'))
+    });
+    Object.defineProperty(window, 'maxScope', { value: api, configurable: true, writable: true });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Scientist/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Scientist/i }));
+    expect(await screen.findByText('Depth save failed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('Depth save failed')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Max-Scope/i }));
+    expect(await screen.findByText('Folder denied')).toBeInTheDocument();
+  });
+
+  it('validates custom quest modal fields, closes on Escape, and surfaces Notebook save/folder errors', async () => {
+    render(
+      <ScienceQuestsView
+        quests={makeQuestsWithProgress()}
+        specimens={[]}
+        onActivateQuestStep={vi.fn()}
+        onQuestsChanged={vi.fn()}
+        onQuestUpdated={vi.fn()}
+        onOpenSpecimenInNotebook={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /new quest/i }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /save quest/i }));
+    expect(within(dialog).getByText(/Please enter a quest title/i)).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText(/quest title/i), {
+      target: { value: 'No Steps Yet' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /save quest/i }));
+    expect(within(dialog).getByText(/at least one quest step/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    cleanup();
+
+    const spec = makeSpecimen({ id: 'spec-err', title: 'Error Specimen' });
+    api = createMockApi({
+      updateSpecimen: vi.fn().mockRejectedValueOnce(new Error('Write blocked')),
+      showItemInFolder: vi.fn().mockRejectedValueOnce(new Error('Finder failed'))
+    });
+    Object.defineProperty(window, 'maxScope', { value: api, configurable: true, writable: true });
+
+    vi.useFakeTimers();
+    render(
+      <FieldNotebookView
+        specimens={[spec]}
+        selectedSpecimenId="spec-err"
+        ageLevel="10-13"
+        hasApiKey={false}
+        activeQuestStep={null}
+        onSelectSpecimen={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onSpecimenUpdated={vi.fn()}
+        onSpecimenDeleted={vi.fn()}
+        onQuestVerified={vi.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: 'Changed note' } });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(screen.getByText('Write blocked')).toBeInTheDocument();
+
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', { name: /show in folder/i }));
+    expect(await screen.findByText('Finder failed')).toBeInTheDocument();
   });
 });

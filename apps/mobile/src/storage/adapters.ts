@@ -235,9 +235,14 @@ export function createExpoFileSystemAdapter(
 /**
  * Creates a SecureStoreAdapter backed by `expo-secure-store`, loaded lazily on first use.
  */
-export function createExpoSecureStoreAdapter(): SecureStoreAdapter {
+export function createExpoSecureStoreAdapter(
+  loadModule?: () => Promise<typeof import('expo-secure-store')>
+): SecureStoreAdapter {
   let modulePromise: Promise<typeof import('expo-secure-store')> | null = null;
   const load = () => {
+    if (loadModule) {
+      return loadModule();
+    }
     if (!modulePromise) {
       modulePromise = import('expo-secure-store').catch((err) => {
         modulePromise = null;
@@ -266,9 +271,14 @@ export function createExpoSecureStoreAdapter(): SecureStoreAdapter {
 /**
  * Creates a CryptoAdapter backed by `expo-crypto`, loaded lazily on first use.
  */
-export function createExpoCryptoAdapter(): CryptoAdapter {
+export function createExpoCryptoAdapter(
+  loadModule?: () => Promise<typeof import('expo-crypto')>
+): CryptoAdapter {
   let modulePromise: Promise<typeof import('expo-crypto')> | null = null;
   const load = () => {
+    if (loadModule) {
+      return loadModule();
+    }
     if (!modulePromise) {
       modulePromise = import('expo-crypto').catch((err) => {
         modulePromise = null;

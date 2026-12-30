@@ -305,7 +305,7 @@ describe('CameraSourceManager', () => {
     const guidance = manager.getPlatformGuidance();
     expect(guidance).toBeTruthy();
     expect(guidance!.toLowerCase()).toContain('built-in camera');
-    expect(guidance!.toLowerCase()).toContain('photo import');
+    expect(guidance!.toLowerCase()).toContain('import a photo');
     expect(await manager.requestUsbPermission(USB_SCOPE.id)).toBe(false);
     expect(adapter.requestUsbPermission).not.toHaveBeenCalled();
     manager.dispose();
@@ -787,5 +787,45 @@ describe('usb-microscope native bridge', () => {
     expect(ops[1]).toMatch(
       /^move:file:\/\/\/app\/data\/camera-prefs\.json\.tmp-.*->file:\/\/\/app\/data\/camera-prefs\.json$/
     );
+  });
+
+  it('handles unknown source selection, startStream errors, web guidance, and no live cameras', async () => {
+    const fake = createFakeAdapter({
+      builtIn: [],
+      usbSupported: false
+    });
+    const manager = new CameraSourceManager({
+      adapter: fake.adapter,
+      preferences: new InMemoryPreferences(),
+      platform: { platform: 'web', isTablet: false }
+    });
+
+    const noCam = await manager.refreshSources();
+    expect(noCam.status).toBe('no-camera');
+    expect(noCam.guidanceMessage).toContain('Direct USB UVC');
+
+    const unknown = await manager.selectSource('does-not-exist');
+    expect(unknown.status).toBe('error');
+    expect(unknown.errorMessage).toContain('no longer available');
+    manager.dispose();
+
+    const failingAdapter = createFakeAdapter({
+      builtIn: [
+        { id: 'builtin-back', name: 'Back Camera', source: 'builtin-back', hasPermission: true }
+      ],
+      usbSupported: false
+    });
+    failingAdapter.adapter.startStream = async () => {
+      throw new Error('Hardware busy');
+    };
+    const failingManager = new CameraSourceManager({
+      adapter: failingAdapter.adapter,
+      preferences: new InMemoryPreferences(),
+      platform: { platform: 'android', isTablet: false, osVersion: 34 }
+    });
+    const failed = await failingManager.refreshSources();
+    expect(failed.status).toBe('error');
+    expect(failed.errorMessage).toBe('Hardware busy');
+    failingManager.dispose();
   });
 });

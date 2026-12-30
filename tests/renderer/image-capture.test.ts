@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import {
   computeViewportCrop,
@@ -236,7 +236,7 @@ describe('useCamera', () => {
   let mockDevices: MediaDeviceInfo[];
   let getUserMediaMock: ReturnType<typeof vi.fn>;
   let enumerateDevicesMock: ReturnType<typeof vi.fn>;
-  let requestCameraPermissionMock: ReturnType<typeof vi.fn>;
+  let requestCameraPermissionMock: Mock<() => Promise<boolean>>;
 
   function createMockStream(width = 1280, height = 720) {
     const stop = vi.fn();

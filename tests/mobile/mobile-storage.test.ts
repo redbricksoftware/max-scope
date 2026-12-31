@@ -524,4 +524,38 @@ describe('createExpoFileSystemAdapter().moveFile', () => {
     expect(() => base64ToBytes('AAA$')).toThrow('Invalid base64 input.');
     expect(Array.from(base64ToBytes('AQID'))).toEqual([1, 2, 3]);
   });
+
+  it('rejects empty custom quest steps and prunes dangling specimen questLinks on deleteCustomQuest', async () => {
+    const fs = new InMemoryFileSystem();
+    const storage = new MobileStorageProvider(ROOT, fs);
+
+    await expect(
+      storage.saveCustomQuest({
+        title: 'Blank Quest',
+        description: 'None',
+        badgeEmoji: '🔬',
+        badgeLabel: 'Scout',
+        steps: [{ prompt: '   ', hint: '' }]
+      })
+    ).rejects.toThrow('at least one step');
+
+    const quest = await storage.createQuest({
+      title: 'Leaf Lab',
+      description: 'Inspect leaves',
+      badgeEmoji: '🌿',
+      badgeLabel: 'Botanist',
+      steps: [{ prompt: 'Find veins', hint: 'Hold to light' }]
+    });
+
+    const specimen = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3]),
+      width: 640,
+      height: 480,
+      questLink: { questId: quest.id, stepId: quest.steps[0].id }
+    });
+    expect(specimen.questLinks).toHaveLength(1);
+
+    await storage.deleteQuest(quest.id);
+    expect((await storage.getSpecimen(specimen.id))?.questLinks).toEqual([]);
+  });
 });

@@ -16,12 +16,14 @@ import {
   useWindowDimensions
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type {
-  ActiveQuestStepRef,
-  AppSettingsView,
-  QuestWithProgress,
-  Specimen
+import {
+  type ActiveQuestStepRef,
+  type AppSettingsView,
+  type QuestWithProgress,
+  type Specimen,
+  type TranslationKey
 } from '@max-scope/core';
+import { useI18n } from '../i18n/I18nContext';
 import {
   AlertCircle,
   BookOpen,
@@ -67,11 +69,11 @@ export interface FieldNotebookScreenProps {
   onQuestVerified?: (quest: QuestWithProgress, specimen?: Specimen) => void;
 }
 
-const FILTER_OPTIONS: ReadonlyArray<{ value: NotebookFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'photo', label: 'Photos' },
-  { value: 'video', label: 'Videos' },
-  { value: 'ai', label: 'AI Identified' }
+const FILTER_OPTIONS: ReadonlyArray<{ value: NotebookFilter; labelKey: TranslationKey }> = [
+  { value: 'all', labelKey: 'notebook.filterAll' },
+  { value: 'photo', labelKey: 'notebook.filterPhotos' },
+  { value: 'video', labelKey: 'notebook.filterVideos' },
+  { value: 'ai', labelKey: 'notebook.filterAi' }
 ];
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -104,6 +106,7 @@ function SpecimenDetailModal({
   onSpecimenDeleted,
   onQuestVerified
 }: SpecimenDetailModalProps) {
+  const { locale, isRTL, t } = useI18n();
   const insets = useSafeAreaInsets();
   const [titleDraft, setTitleDraft] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
@@ -266,13 +269,13 @@ function SpecimenDetailModal({
     setSharing(true);
     try {
       const mediaUri = storage.resolveMediaUri(specimen.fileName);
-      const result = await shareSpecimen(specimen, mediaUri);
+      const result = await shareSpecimen(specimen, mediaUri, undefined, locale);
       if (!result.shared && mountedRef.current && openSpecimenIdRef.current === targetId) {
-        Alert.alert(getCardTitle(specimen), result.text);
+        Alert.alert(getCardTitle(specimen, locale), result.text);
       }
     } catch (err) {
       if (mountedRef.current && openSpecimenIdRef.current === targetId) {
-        setActionError(formatMobileError(err, 'Could not share this specimen.'));
+        setActionError(formatMobileError(err, t('notebook.shareFailed')));
       }
     } finally {
       if (mountedRef.current && openSpecimenIdRef.current === targetId) {
@@ -297,7 +300,7 @@ function SpecimenDetailModal({
       }
     } catch (err) {
       if (mountedRef.current && openSpecimenIdRef.current === targetId) {
-        setActionError(formatMobileError(err, 'Could not delete this specimen.'));
+        setActionError(formatMobileError(err, t('notebook.deleteError')));
         setDeleting(false);
       }
     }
@@ -308,14 +311,14 @@ function SpecimenDetailModal({
       return;
     }
     const targetId = specimen.id;
-    const safeTitle = getCardTitle(specimen);
+    const safeTitle = getCardTitle(specimen, locale);
     Alert.alert(
-      'Delete specimen?',
-      `Remove "${safeTitle}" and its saved media from your device?`,
+      t('notebook.deleteConfirmTitle'),
+      `${safeTitle} — ${t('notebook.deleteConfirmBody')}`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Delete',
+          text: t('common.delete'),
           style: 'destructive',
           onPress: () => {
             void executeDelete(targetId);
@@ -329,7 +332,7 @@ function SpecimenDetailModal({
     return null;
   }
 
-  const displayTitle = getCardTitle(specimen);
+  const displayTitle = getCardTitle(specimen, locale);
   const spoilerLocked = isSpecimenSpoilerLocked(specimen);
   const mediaUri = storage.resolveMediaUri(specimen.fileName);
   const thumbUri = specimen.thumbnailFileName
@@ -352,7 +355,8 @@ function SpecimenDetailModal({
             paddingTop: insets.top,
             paddingBottom: insets.bottom,
             paddingLeft: insets.left,
-            paddingRight: insets.right
+            paddingRight: insets.right,
+            direction: isRTL ? 'rtl' : 'ltr'
           }
         ]}
       >
@@ -366,7 +370,7 @@ function SpecimenDetailModal({
               style={styles.iconButton}
               onPress={handleClose}
               accessibilityRole="button"
-              accessibilityLabel="Close specimen details"
+              accessibilityLabel={t('notebook.backToNotebook')}
             >
               <X size={22} color={theme.colors.slate} />
             </TouchableOpacity>
@@ -376,8 +380,8 @@ function SpecimenDetailModal({
                 {displayTitle}
               </Text>
               <Text style={styles.detailMeta} numberOfLines={1}>
-                {specimen.type === 'video' ? 'Video Clip' : 'Photo'} •{' '}
-                {formatSpecimenTimestamp(specimen.createdAt)}
+                {specimen.type === 'video' ? t('common.videoClip') : t('common.photo')} •{' '}
+                {formatSpecimenTimestamp(specimen.createdAt, locale)}
               </Text>
             </View>
 
@@ -386,7 +390,7 @@ function SpecimenDetailModal({
               disabled={sharing}
               onPress={() => void handleShare()}
               accessibilityRole="button"
-              accessibilityLabel="Share specimen"
+              accessibilityLabel={t('notebook.share')}
             >
               {sharing ? (
                 <ActivityIndicator size="small" color={theme.colors.indigo} />
@@ -400,7 +404,7 @@ function SpecimenDetailModal({
               disabled={deleting}
               onPress={handleDeletePress}
               accessibilityRole="button"
-              accessibilityLabel="Delete specimen"
+              accessibilityLabel={t('common.delete')}
             >
               {deleting ? (
                 <ActivityIndicator size="small" color={theme.colors.danger} />
@@ -427,7 +431,7 @@ function SpecimenDetailModal({
               {specimen.type === 'photo' ? (
                 <>
                   <View style={styles.zoomToolbar}>
-                    <Text style={styles.zoomLabel}>Specimen Preview</Text>
+                    <Text style={styles.zoomLabel}>{t('notebook.specimenPreview')}</Text>
                     <View style={styles.zoomControls}>
                       <TouchableOpacity
                         style={[styles.zoomButton, photoZoom <= MIN_ZOOM && styles.disabledButton]}
@@ -438,7 +442,7 @@ function SpecimenDetailModal({
                           )
                         }
                         accessibilityRole="button"
-                        accessibilityLabel="Zoom out"
+                        accessibilityLabel={t('common.zoomOut')}
                       >
                         <Minus size={18} color={theme.colors.slate} />
                       </TouchableOpacity>
@@ -452,7 +456,7 @@ function SpecimenDetailModal({
                           )
                         }
                         accessibilityRole="button"
-                        accessibilityLabel="Zoom in"
+                        accessibilityLabel={t('common.zoomIn')}
                       >
                         <Plus size={18} color={theme.colors.slate} />
                       </TouchableOpacity>
@@ -460,10 +464,10 @@ function SpecimenDetailModal({
                         style={styles.fitButton}
                         onPress={() => setPhotoZoom(1)}
                         accessibilityRole="button"
-                        accessibilityLabel="Reset zoom to fit"
+                        accessibilityLabel={t('common.fitView')}
                       >
                         <Maximize2 size={16} color={theme.colors.slate} />
-                        <Text style={styles.fitButtonText}>Fit</Text>
+                        <Text style={styles.fitButtonText}>{t('common.fit')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -524,24 +528,26 @@ function SpecimenDetailModal({
             {/* Field Notes Editor */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Field Notes</Text>
+                <Text style={styles.sectionTitle}>{t('notebook.fieldNotes')}</Text>
                 {saveState === 'saving' ? (
                   <View style={styles.saveBadge}>
                     <ActivityIndicator size="small" color={theme.colors.textSecondary} />
-                    <Text style={styles.saveText}>Saving...</Text>
+                    <Text style={styles.saveText}>{t('common.saving')}</Text>
                   </View>
                 ) : saveState === 'saved' ? (
                   <View style={styles.saveBadge}>
                     <Check size={14} color={theme.colors.success} />
-                    <Text style={[styles.saveText, styles.savedText]}>Saved</Text>
+                    <Text style={[styles.saveText, styles.savedText]}>{t('common.saved')}</Text>
                   </View>
                 ) : saveState === 'error' ? (
-                  <Text style={[styles.saveText, styles.saveErrorText]}>Save failed</Text>
+                  <Text style={[styles.saveText, styles.saveErrorText]}>
+                    {t('common.saveFailed')}
+                  </Text>
                 ) : null}
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Title</Text>
+                <Text style={styles.fieldLabel}>{t('notebook.titleLabel')}</Text>
                 <TextInput
                   style={styles.textInput}
                   value={titleDraft}
@@ -551,15 +557,15 @@ function SpecimenDetailModal({
                   }}
                   placeholder={
                     spoilerLocked
-                      ? 'Mystery Specimen (add your own label)...'
-                      : 'Name this specimen...'
+                      ? t('notebook.titlePlaceholderMystery')
+                      : t('notebook.titlePlaceholder')
                   }
                   placeholderTextColor={theme.colors.textMuted}
                 />
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Notes &amp; Observations</Text>
+                <Text style={styles.fieldLabel}>{t('notebook.notesLabel')}</Text>
                 <TextInput
                   style={[styles.textInput, styles.notesInput]}
                   value={notesDraft}
@@ -567,7 +573,7 @@ function SpecimenDetailModal({
                     setNotesDraft(value);
                     scheduleSave(titleDraft, value);
                   }}
-                  placeholder="Write what you notice: colors, shapes, textures, magnification..."
+                  placeholder={t('notebook.notesPlaceholder')}
                   placeholderTextColor={theme.colors.textMuted}
                   multiline
                   textAlignVertical="top"
@@ -581,7 +587,7 @@ function SpecimenDetailModal({
             <View style={styles.sectionCard}>
               <View style={styles.inlineRow}>
                 <Sparkles size={18} color={theme.colors.teal} />
-                <Text style={styles.sectionTitle}>AI Discovery</Text>
+                <Text style={styles.sectionTitle}>{t('notebook.aiDiscovery')}</Text>
               </View>
               <DiscoveryCard
                 specimen={specimen}
@@ -622,6 +628,7 @@ export function FieldNotebookScreen({
   onSpecimenDeleted,
   onQuestVerified
 }: FieldNotebookScreenProps) {
+  const { locale, t } = useI18n();
   const { width } = useWindowDimensions();
   const numColumns = width >= 768 ? 3 : 2;
 
@@ -656,8 +663,8 @@ export function FieldNotebookScreen({
 
   const renderSpecimenCard = useCallback(
     ({ item }: { item: Specimen }) => {
-      const title = getCardTitle(item);
-      const subtitle = getCardSubtitle(item);
+      const title = getCardTitle(item, locale);
+      const subtitle = getCardSubtitle(item, locale);
       const spoilerLocked = isSpecimenSpoilerLocked(item);
       const isRevealedAI = Boolean(item.aiAnalysis?.revealed);
       const thumbFile = item.thumbnailFileName || (item.type === 'photo' ? item.fileName : null);
@@ -692,12 +699,12 @@ export function FieldNotebookScreen({
               {spoilerLocked ? (
                 <View style={styles.mysteryBadge}>
                   <Sparkles size={12} color="#92400E" />
-                  <Text style={styles.mysteryBadgeText}>Mystery</Text>
+                  <Text style={styles.mysteryBadgeText}>{t('common.mystery')}</Text>
                 </View>
               ) : isRevealedAI ? (
                 <View style={styles.aiBadge}>
                   <Sparkles size={12} color="#FFFFFF" />
-                  <Text style={styles.badgeTextWhite}>AI</Text>
+                  <Text style={styles.badgeTextWhite}>{t('common.ai')}</Text>
                 </View>
               ) : null}
             </View>
@@ -711,13 +718,13 @@ export function FieldNotebookScreen({
               {subtitle}
             </Text>
             <Text style={styles.cardTimestamp} numberOfLines={1}>
-              {formatSpecimenTimestamp(item.createdAt)}
+              {formatSpecimenTimestamp(item.createdAt, locale)}
             </Text>
           </View>
         </TouchableOpacity>
       );
     },
-    [numColumns, setSelectedId, storage]
+    [locale, numColumns, setSelectedId, storage, t]
   );
 
   return (
@@ -729,10 +736,17 @@ export function FieldNotebookScreen({
             <BookOpen size={22} color={theme.colors.indigo} />
           </View>
           <View style={styles.headerTextWrap}>
-            <Text style={styles.headerTitle}>Field Notebook</Text>
+            <Text style={styles.headerTitle}>{t('notebook.title')}</Text>
             <Text style={styles.headerSubtitle}>
-              {specimens.length} saved specimen{specimens.length === 1 ? '' : 's'}
-              {hasActiveFilters ? ` • Showing ${filteredSpecimens.length}` : ''}
+              {t(
+                specimens.length === 1
+                  ? 'notebook.specimenCountOne'
+                  : 'notebook.specimenCountOther',
+                { count: specimens.length }
+              )}
+              {hasActiveFilters
+                ? t('notebook.showingCount', { count: filteredSpecimens.length })
+                : ''}
             </Text>
           </View>
         </View>
@@ -743,9 +757,9 @@ export function FieldNotebookScreen({
             style={styles.searchInput}
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Search specimens or notes..."
+            placeholder={t('notebook.searchPlaceholder')}
             placeholderTextColor={theme.colors.textMuted}
-            accessibilityLabel="Search specimens"
+            accessibilityLabel={t('notebook.searchAriaLabel')}
             returnKeyType="search"
           />
           {searchQuery ? (
@@ -753,7 +767,7 @@ export function FieldNotebookScreen({
               style={styles.clearSearchButton}
               onPress={() => setSearchQuery('')}
               accessibilityRole="button"
-              accessibilityLabel="Clear search"
+              accessibilityLabel={t('notebook.clearSearch')}
             >
               <X size={18} color={theme.colors.textSecondary} />
             </TouchableOpacity>
@@ -776,7 +790,7 @@ export function FieldNotebookScreen({
                 accessibilityState={{ selected: active }}
               >
                 <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                  {option.label}
+                  {t(option.labelKey)}
                 </Text>
               </TouchableOpacity>
             );
@@ -790,17 +804,12 @@ export function FieldNotebookScreen({
           <View style={styles.emptyIcon}>
             <Camera size={28} color={theme.colors.teal} />
           </View>
-          <Text style={styles.emptyTitle}>Your Field Notebook is empty</Text>
-          <Text style={styles.emptyBody}>
-            Capture photos or record short videos in Live Scope to start your discovery collection.
-          </Text>
+          <Text style={styles.emptyTitle}>{t('notebook.emptyTitle')}</Text>
+          <Text style={styles.emptyBody}>{t('notebook.emptyBody')}</Text>
         </View>
       ) : filteredSpecimens.length === 0 ? (
         <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>No matching specimens</Text>
-          <Text style={styles.emptyBody}>
-            Try a different search word or clear your active filter.
-          </Text>
+          <Text style={styles.emptyTitle}>{t('notebook.noMatches')}</Text>
           <TouchableOpacity
             style={styles.clearFiltersButton}
             onPress={() => {
@@ -809,7 +818,7 @@ export function FieldNotebookScreen({
             }}
             accessibilityRole="button"
           >
-            <Text style={styles.clearFiltersText}>Clear Filters</Text>
+            <Text style={styles.clearFiltersText}>{t('notebook.clearFilters')}</Text>
           </TouchableOpacity>
         </View>
       ) : (

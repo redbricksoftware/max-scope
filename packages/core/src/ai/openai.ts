@@ -9,12 +9,18 @@ import type {
 } from '../providers/ai';
 import type { AIModelOption } from '../types';
 import { getJson, postJson, runConnectionCheck, type RequestContext } from './errors';
-import { parseIdentifyResponse, parseQuestVerifyResponse } from './parser';
+import {
+  parseIdentifyResponse,
+  parseQuestVerifyResponse,
+  sanitizeFollowUpReply
+} from './parser';
 import {
   buildFollowUpSystemPrompt,
+  buildFollowUpUserPrompt,
   buildIdentifyUserPrompt,
   buildQuestVerifyPrompt,
-  buildSystemPrompt
+  buildSystemPrompt,
+  sanitizeChatHistory
 } from './prompts';
 
 const OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
@@ -95,7 +101,7 @@ export class OpenAIAIProvider implements AIProvider {
   async identifySpecimen(req: IdentifyRequest): Promise<IdentifyResponse> {
     const text = await this.chatCompletion(
       [
-        { role: 'system', content: buildSystemPrompt(req.ageLevel) },
+        { role: 'system', content: buildSystemPrompt(req.ageLevel, req.locale) },
         {
           role: 'user',
           content: [
@@ -117,14 +123,20 @@ export class OpenAIAIProvider implements AIProvider {
     const messages: OpenAIMessage[] = [
       {
         role: 'system',
-        content: buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary)
+        content: buildFollowUpSystemPrompt(
+          req.ageLevel,
+          req.specimenTitle,
+          req.analysisSummary,
+          req.locale
+        )
       },
-      ...req.history.map((msg) => ({
+      ...sanitizeChatHistory(req.history).map((msg) => ({
         role: msg.role,
         content: msg.content
       }))
     ];
 
+    const userPrompt = buildFollowUpUserPrompt(req.question);
     if (req.imageBase64 && req.mimeType) {
       messages.push({
         role: 'user',
@@ -133,21 +145,21 @@ export class OpenAIAIProvider implements AIProvider {
             type: 'image_url',
             image_url: { url: `data:${req.mimeType};base64,${req.imageBase64}` }
           },
-          { type: 'text', text: req.question }
+          { type: 'text', text: userPrompt }
         ]
       });
     } else {
-      messages.push({ role: 'user', content: req.question });
+      messages.push({ role: 'user', content: userPrompt });
     }
 
     const reply = await this.chatCompletion(messages, 2048);
-    return { reply };
+    return { reply: sanitizeFollowUpReply(reply) };
   }
 
   async verifyQuestStep(req: QuestVerifyRequest): Promise<QuestVerifyResponse> {
     const text = await this.chatCompletion(
       [
-        { role: 'system', content: buildSystemPrompt(req.ageLevel) },
+        { role: 'system', content: buildSystemPrompt(req.ageLevel, req.locale) },
         {
           role: 'user',
           content: [

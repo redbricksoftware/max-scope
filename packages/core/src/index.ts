@@ -1,4 +1,5 @@
 export * from './errors';
+export * from './i18n';
 export * from './types';
 export * from './model-catalog';
 export * from './starter-quests';

@@ -19,9 +19,14 @@ const CAMERA_PREFS_FILE = 'camera-prefs.json';
  * module into `CameraSourceManager`. Live preview rendering is handled by
  * `CameraView` inside `LiveScopeScreen`.
  */
-export function createExpoCameraAdapter(): NativeCameraAdapter {
+export function createExpoCameraAdapter(
+  loadCameraModule?: () => Promise<typeof import('expo-camera')>
+): NativeCameraAdapter {
   let cameraModulePromise: Promise<typeof import('expo-camera')> | null = null;
   const loadCamera = () => {
+    if (loadCameraModule) {
+      return loadCameraModule();
+    }
     if (!cameraModulePromise) {
       cameraModulePromise = import('expo-camera').catch((err) => {
         cameraModulePromise = null;

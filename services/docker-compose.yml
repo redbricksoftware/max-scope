@@ -1,0 +1,111 @@
+# Local development stack for Max-Scope Hosted Services (`services/svc`).
+# Ports are offset from kineticflux defaults (5433 vs 5432, 6380 vs 6379) so
+# both stacks can run side by side without conflicts.
+#
+# Usage:
+#   docker compose -f services/docker-compose.yml up -d
+#   cd services/svc && npm run migration:run
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: maxscope-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-maxscope}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maxscope_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-max_scope_svc}
+    ports:
+      - '5433:5432'
+    volumes:
+      - maxscope_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init-dbs.sql:/docker-entrypoint-initdb.d/01-init-dbs.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-maxscope} -d ${POSTGRES_DB:-max_scope_svc}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: maxscope-redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6380:6379'
+    volumes:
+      - maxscope_redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:RELEASE.2025-01-20T14-49-07Z
+    container_name: maxscope-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-maxscope_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-maxscope_minio_dev}
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    volumes:
+      - maxscope_miniodata:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    image: minio/mc:RELEASE.2025-01-17T23-25-50Z
+    container_name: maxscope-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-maxscope_minio} ${MINIO_ROOT_PASSWORD:-maxscope_minio_dev};
+      mc mb --ignore-existing local/${S3_BUCKET:-max-scope-media};
+      mc anonymous set none local/${S3_BUCKET:-max-scope-media};
+      exit 0;
+      "
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: maxscope-mailpit
+    restart: unless-stopped
+    ports:
+      - '1025:1025'
+      - '8025:8025'
+
+  # Optional sidecar: standalone @redbricksoftware/token-svc (from ~/dev/kineticflux/token-svc-standalone).
+  # Enable with: docker compose --profile token-svc -f services/docker-compose.yml up -d
+  # In default dev mode, services/svc runs with TOKEN_SVC_MODE=embedded using identical bigint
+  # micro-unit precision so no external token-svc container is required to develop or test.
+  token-svc:
+    profiles: ['token-svc']
+    image: ghcr.io/redbricksoftware/token-svc:latest
+    container_name: maxscope-token-svc
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-maxscope}:${POSTGRES_PASSWORD:-maxscope_dev}@postgres:5432/max_scope_tokens
+      REDIS_URL: redis://redis:6379
+      ADMIN_BOOTSTRAP_KEY: ${TOKEN_SVC_ADMIN_KEY:-tok_admin_dev_maxscope_replace_me_1234567890}
+      EXPORT_URL_SIGNING_KEY: ${TOKEN_SVC_EXPORT_KEY:-exp_dev_maxscope_replace_me_1234567890}
+      CURSOR_SIGNING_SECRET: ${TOKEN_SVC_CURSOR_KEY:-cur_dev_maxscope_replace_me_1234567890}
+      PUBLIC_BASE_URL: http://localhost:3001
+    ports:
+      - '3001:3001'
+
+volumes:
+  maxscope_pgdata:
+  maxscope_redisdata:
+  maxscope_miniodata:

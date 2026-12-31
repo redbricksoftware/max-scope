@@ -9,12 +9,18 @@ import type {
 } from '../providers/ai';
 import type { AIModelOption } from '../types';
 import { getJson, postJson, runConnectionCheck, type RequestContext } from './errors';
-import { parseIdentifyResponse, parseQuestVerifyResponse } from './parser';
+import {
+  parseIdentifyResponse,
+  parseQuestVerifyResponse,
+  sanitizeFollowUpReply
+} from './parser';
 import {
   buildFollowUpSystemPrompt,
+  buildFollowUpUserPrompt,
   buildIdentifyUserPrompt,
   buildQuestVerifyPrompt,
-  buildSystemPrompt
+  buildSystemPrompt,
+  sanitizeChatHistory
 } from './prompts';
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -119,7 +125,7 @@ export class GeminiAIProvider implements AIProvider {
 
   async identifySpecimen(req: IdentifyRequest): Promise<IdentifyResponse> {
     const text = await this.generateContent(
-      buildSystemPrompt(req.ageLevel),
+      buildSystemPrompt(req.ageLevel, req.locale),
       [
         {
           role: 'user',
@@ -143,7 +149,7 @@ export class GeminiAIProvider implements AIProvider {
   }
 
   async followUpChat(req: FollowUpRequest): Promise<FollowUpResponse> {
-    const contents: GeminiContent[] = req.history.map((msg) => ({
+    const contents: GeminiContent[] = sanitizeChatHistory(req.history).map((msg) => ({
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: msg.content }]
     }));
@@ -157,21 +163,21 @@ export class GeminiAIProvider implements AIProvider {
         }
       });
     }
-    userParts.push({ text: req.question });
+    userParts.push({ text: buildFollowUpUserPrompt(req.question) });
     contents.push({ role: 'user', parts: userParts });
 
     const reply = await this.generateContent(
-      buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary),
+      buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary, req.locale),
       normalizeContents(contents),
       2048
     );
 
-    return { reply };
+    return { reply: sanitizeFollowUpReply(reply) };
   }
 
   async verifyQuestStep(req: QuestVerifyRequest): Promise<QuestVerifyResponse> {
     const text = await this.generateContent(
-      buildSystemPrompt(req.ageLevel),
+      buildSystemPrompt(req.ageLevel, req.locale),
       [
         {
           role: 'user',

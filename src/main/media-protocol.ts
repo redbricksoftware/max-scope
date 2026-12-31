@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import { basename, extname } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, relative } from 'node:path';
 import { Readable } from 'node:stream';
 
 export const MEDIA_PROTOCOL_SCHEME = 'maxscope-media';
@@ -146,9 +146,30 @@ export async function handleMediaRequest(
     return createTextErrorResponse(403, 'Forbidden media path');
   }
 
+  let realMediaDir: string;
+  let realFilePath: string;
+  try {
+    realMediaDir = await realpath(dirname(filePath));
+    realFilePath = await realpath(filePath);
+  } catch (error) {
+    if (isErrnoCode(error, 'ENOENT') || isErrnoCode(error, 'ENOTDIR')) {
+      return createTextErrorResponse(404, 'Media file not found');
+    }
+    return createTextErrorResponse(500, 'Failed to read media file');
+  }
+
+  const relativeFromMediaDir = relative(realMediaDir, realFilePath);
+  if (
+    !relativeFromMediaDir ||
+    relativeFromMediaDir.startsWith('..') ||
+    isAbsolute(relativeFromMediaDir)
+  ) {
+    return createTextErrorResponse(403, 'Forbidden media path');
+  }
+
   let fileStat;
   try {
-    fileStat = await stat(filePath);
+    fileStat = await stat(realFilePath);
   } catch (error) {
     if (isErrnoCode(error, 'ENOENT') || isErrnoCode(error, 'ENOTDIR')) {
       return createTextErrorResponse(404, 'Media file not found');
@@ -186,7 +207,7 @@ export async function handleMediaRequest(
     }
 
     const stream = Readable.toWeb(
-      createReadStream(filePath, { start: range.start, end: range.end })
+      createReadStream(realFilePath, { start: range.start, end: range.end })
     ) as unknown as ConstructorParameters<typeof Response>[0];
     return new Response(stream, { status: 206, headers });
   }
@@ -201,7 +222,7 @@ export async function handleMediaRequest(
     return new Response(null, { status: 200, headers });
   }
 
-  const stream = Readable.toWeb(createReadStream(filePath)) as unknown as ConstructorParameters<
+  const stream = Readable.toWeb(createReadStream(realFilePath)) as unknown as ConstructorParameters<
     typeof Response
   >[0];
   return new Response(stream, { status: 200, headers });

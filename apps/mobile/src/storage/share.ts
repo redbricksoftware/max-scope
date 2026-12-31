@@ -1,20 +1,28 @@
-import { getSpecimenDisplayTitle, type Specimen } from '@max-scope/core';
+import {
+  getSpecimenDisplayTitle,
+  t as translateKey,
+  type Specimen,
+  type SupportedLocale
+} from '@max-scope/core';
 
 /**
  * Builds a spoiler-safe share caption for a specimen.
  * While Guess-First `revealed === false`, no AI title, identification, summary,
  * facts, or hints are included.
  */
-export function buildSpecimenShareText(specimen: Specimen): string {
-  const displayTitle = getSpecimenDisplayTitle(specimen);
+export function buildSpecimenShareText(
+  specimen: Specimen,
+  locale: SupportedLocale = 'en'
+): string {
+  const displayTitle = getSpecimenDisplayTitle(specimen, locale);
   const lines: string[] = [displayTitle];
 
   if (specimen.aiAnalysis && !specimen.aiAnalysis.revealed) {
     if (specimen.notes.trim()) {
-      lines.push(`Field notes: ${specimen.notes.trim()}`);
+      lines.push(translateKey(locale, 'notebook.shareNotesPrefix', { notes: specimen.notes.trim() }));
     }
-    lines.push('Guess-First challenge: can you guess what this is before revealing it?');
-    lines.push('Captured with Max-Scope');
+    lines.push(translateKey(locale, 'notebook.shareMysteryPrompt'));
+    lines.push(translateKey(locale, 'notebook.shareFooter'));
     return lines.join('\n');
   }
 
@@ -25,7 +33,7 @@ export function buildSpecimenShareText(specimen: Specimen): string {
     }
     const identification = specimen.aiAnalysis.identification.trim();
     if (identification && identification.toLowerCase() !== displayTitle.toLowerCase()) {
-      lines.push(`Identification: ${identification}`);
+      lines.push(translateKey(locale, 'notebook.shareIdPrefix', { identification }));
     }
     if (specimen.aiAnalysis.summary.trim()) {
       lines.push(specimen.aiAnalysis.summary.trim());
@@ -33,10 +41,10 @@ export function buildSpecimenShareText(specimen: Specimen): string {
   }
 
   if (specimen.notes.trim()) {
-    lines.push(`Field notes: ${specimen.notes.trim()}`);
+    lines.push(translateKey(locale, 'notebook.shareNotesPrefix', { notes: specimen.notes.trim() }));
   }
 
-  lines.push('Captured with Max-Scope');
+  lines.push(translateKey(locale, 'notebook.shareFooter'));
   return lines.join('\n');
 }
 
@@ -46,21 +54,23 @@ export function buildSpecimenShareText(specimen: Specimen): string {
  */
 export async function shareSpecimen(
   specimen: Specimen,
-  mediaUri?: string
+  mediaUri?: string,
+  loadSharing?: () => Promise<typeof import('expo-sharing')>,
+  locale: SupportedLocale = 'en'
 ): Promise<{ shared: boolean; text: string }> {
-  const text = buildSpecimenShareText(specimen);
+  const text = buildSpecimenShareText(specimen, locale);
   if (!mediaUri) {
     return { shared: false, text };
   }
 
-  const Sharing = await import('expo-sharing');
+  const Sharing = loadSharing ? await loadSharing() : await import('expo-sharing');
   const available = await Sharing.isAvailableAsync();
   if (!available) {
     return { shared: false, text };
   }
 
   await Sharing.shareAsync(mediaUri, {
-    dialogTitle: getSpecimenDisplayTitle(specimen)
+    dialogTitle: getSpecimenDisplayTitle(specimen, locale)
   });
   return { shared: true, text };
 }

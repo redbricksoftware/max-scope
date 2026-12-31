@@ -1,0 +1,6 @@
+{
+  "NSCameraUsageDescription": "Max-Scope использует камеру, чтобы вы могли рассматривать образцы и сохранять фото или видео в Полевой дневник.",
+  "NSPhotoLibraryUsageDescription": "Max-Scope запрашивает доступ к вашей медиатеке, чтобы импортировать изображения образцов и сохранять снимки.",
+  "NSPhotoLibraryAddUsageDescription": "Max-Scope сохраняет снятые фото и видео образцов в вашу медиатеку при экспорте.",
+  "NSMicrophoneUsageDescription": "Max-Scope использует микрофон при записи видео образцов со звуком."
+}

@@ -10,10 +10,17 @@ import {
   shell,
   systemPreferences
 } from 'electron';
+import { resolveSupportedLocale } from '@shared/i18n';
 import { ConfigStore } from './config-store';
 import { registerIpcHandlers } from './ipc-handlers';
 import { LocalStorageProvider } from './local-storage';
 import { MEDIA_PROTOCOL_SCHEME, handleMediaRequest } from './media-protocol';
+import {
+  buildCspHeader,
+  createMediaPermissionHandler,
+  createWindowOpenHandler,
+  isAllowedAppNavigation
+} from './security';
 
 app.setName('Max-Scope');
 
@@ -55,18 +62,29 @@ function createMainWindow(): BrowserWindow {
     mainWindow.show();
   });
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
+  const devServerUrl = process.env.ELECTRON_RENDERER_URL;
+  const prodIndexPath = join(__dirname, '../renderer/index.html');
+
+  mainWindow.webContents.setWindowOpenHandler(
+    createWindowOpenHandler((url) => {
       void shell.openExternal(url);
+    })
+  );
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isAllowedAppNavigation(targetUrl, { devServerUrl, prodIndexPath })) {
+      event.preventDefault();
     }
-    return { action: 'deny' };
   });
 
-  const devServerUrl = process.env.ELECTRON_RENDERER_URL;
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+
   if (devServerUrl) {
     void mainWindow.loadURL(devServerUrl);
   } else {
-    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+    void mainWindow.loadFile(prodIndexPath);
   }
 
   return mainWindow;
@@ -85,7 +103,16 @@ void app.whenReady().then(async () => {
   }
 
   const defaultWorkspaceDir = join(app.getPath('documents'), 'Max-Scope');
-  const configStore = new ConfigStore(app.getPath('userData'), defaultWorkspaceDir);
+  const osLocale = resolveSupportedLocale(
+    typeof app.getLocale === 'function' ? app.getLocale() : 'en'
+  );
+  const configStore = new ConfigStore(
+    app.getPath('userData'),
+    defaultWorkspaceDir,
+    undefined,
+    Date.now,
+    osLocale
+  );
   const initialSettings = await configStore.getSettingsView();
   const storage = new LocalStorageProvider(initialSettings.workspacePath);
   try {
@@ -96,29 +123,24 @@ void app.whenReady().then(async () => {
       error
     );
     await storage.setWorkspaceFolder(defaultWorkspaceDir);
+    await configStore.setWorkspaceFolder(defaultWorkspaceDir).catch(() => undefined);
   }
+
+  const cspHeader = buildCspHeader(Boolean(process.env.ELECTRON_RENDERER_URL));
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [cspHeader]
+      }
+    });
+  });
 
   protocol.handle(MEDIA_PROTOCOL_SCHEME, (request) =>
     handleMediaRequest(request, (name) => storage.resolveMediaPath(name))
   );
 
-  session.defaultSession.setPermissionRequestHandler(
-    (_webContents, permission, callback, details) => {
-      if (permission !== 'media') {
-        callback(false);
-        return;
-      }
-      const mediaTypes =
-        details && 'mediaTypes' in details && Array.isArray(details.mediaTypes)
-          ? details.mediaTypes
-          : [];
-      if (mediaTypes.includes('audio')) {
-        callback(false);
-        return;
-      }
-      callback(mediaTypes.length === 0 || mediaTypes.every((type) => type === 'video'));
-    }
-  );
+  session.defaultSession.setPermissionRequestHandler(createMediaPermissionHandler());
 
   registerIpcHandlers({
     ipcMain,

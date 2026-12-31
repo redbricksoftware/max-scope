@@ -1,7 +1,10 @@
 import {
+  formatLocalizedDate,
   getSpecimenDisplayTitle,
+  t as translateKey,
   type QuestWithProgress,
-  type Specimen
+  type Specimen,
+  type SupportedLocale
 } from '@max-scope/core';
 
 export type NotebookFilter = 'all' | 'photo' | 'video' | 'ai';
@@ -49,17 +52,15 @@ export function formatSpecimenDuration(durationMs: number | undefined): string {
 /**
  * Formats an ISO timestamp for compact mobile cards and headers.
  */
-export function formatSpecimenTimestamp(isoString: string): string {
+export function formatSpecimenTimestamp(
+  isoString: string,
+  locale: SupportedLocale = 'en'
+): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) {
     return isoString;
   }
-  return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-  });
+  return formatLocalizedDate(date, locale);
 }
 
 /**
@@ -75,24 +76,27 @@ export function formatMobileError(err: unknown, fallback: string): string {
 /**
  * Returns the spoiler-safe card title, delegating to `@max-scope/core`.
  */
-export function getCardTitle(specimen: Specimen): string {
-  return getSpecimenDisplayTitle(specimen);
+export function getCardTitle(specimen: Specimen, locale: SupportedLocale = 'en'): string {
+  return getSpecimenDisplayTitle(specimen, locale);
 }
 
 /**
  * Returns the spoiler-safe label for linked specimen chips in QuestsScreen.
  */
-export function getSafeSpecimenLabel(specimen: Specimen): string {
-  return getSpecimenDisplayTitle(specimen);
+export function getSafeSpecimenLabel(
+  specimen: Specimen,
+  locale: SupportedLocale = 'en'
+): string {
+  return getSpecimenDisplayTitle(specimen, locale);
 }
 
 /**
  * Returns the spoiler-safe subtitle for Notebook gallery cards.
  * Never exposes AI identification, summary, or hints while `revealed === false`.
  */
-export function getCardSubtitle(specimen: Specimen): string {
+export function getCardSubtitle(specimen: Specimen, locale: SupportedLocale = 'en'): string {
   if (specimen.aiAnalysis && !specimen.aiAnalysis.revealed) {
-    return 'Guess-First mystery • Tap to reveal';
+    return translateKey(locale, 'specimen.mysteryHint');
   }
   if (specimen.aiAnalysis?.revealed) {
     const identification = specimen.aiAnalysis.identification.trim();
@@ -110,10 +114,12 @@ export function getCardSubtitle(specimen: Specimen): string {
   }
   if (specimen.type === 'video') {
     return specimen.durationMs !== undefined && specimen.durationMs > 0
-      ? `Video • ${formatSpecimenDuration(specimen.durationMs)}`
-      : 'Video clip';
+      ? translateKey(locale, 'specimen.videoDuration', {
+          duration: formatSpecimenDuration(specimen.durationMs)
+        })
+      : translateKey(locale, 'specimen.videoClip');
   }
-  return 'Photo capture';
+  return translateKey(locale, 'specimen.photoCapture');
 }
 
 /**

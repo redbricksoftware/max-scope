@@ -2,6 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
 import type { CameraViewportState } from '@max-scope/core';
 import { computeCrosshairPosition } from '../screens/live-scope-logic';
+import { useI18n } from '../i18n/I18nContext';
 import { theme } from '../theme';
 
 export interface CrosshairOverlayProps {
@@ -14,6 +15,7 @@ export interface CrosshairOverlayProps {
  * Non-interactive SVG optical crosshair aligned to `viewport` center coordinates.
  */
 export function CrosshairOverlay({ viewport, width, height }: CrosshairOverlayProps) {
+  const { isRTL, t } = useI18n();
   if (width <= 0 || height <= 0) {
     return null;
   }
@@ -37,7 +39,7 @@ export function CrosshairOverlay({ viewport, width, height }: CrosshairOverlayPr
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <Svg width={width} height={height}>
+      <Svg width={width} height={height} style={{ direction: 'ltr' }}>
         {/* Subtle dark halo keeps the reticle legible on bright glass slides */}
         <Circle
           cx={x}
@@ -135,9 +137,9 @@ export function CrosshairOverlay({ viewport, width, height }: CrosshairOverlayPr
       </Svg>
 
       {viewport.setCenterMode && (
-        <View style={styles.hintWrap}>
+        <View style={[styles.hintWrap, { direction: isRTL ? 'rtl' : 'ltr' }]}>
           <View style={styles.hintPill}>
-            <Text style={styles.hintText}>Tap where you want the center</Text>
+            <Text style={styles.hintText}>{t('live.setCenterHintMobile')}</Text>
           </View>
         </View>
       )}

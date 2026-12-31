@@ -1,0 +1,6 @@
+{
+  "NSCameraUsageDescription": "Max-Scope ক্যামেরা ব্যবহার করে যাতে আপনি নমুনা দেখতে এবং আপনার ফিল্ড নোটবুকে ছবি বা ভিডিও সংরক্ষণ করতে পারেন।",
+  "NSPhotoLibraryUsageDescription": "Max-Scope আপনার ফটো লাইব্রেরিতে অ্যাক্সেস করে যাতে আপনি নমুনার ছবি ইমপোর্ট করতে এবং ক্যাপচার সংরক্ষণ করতে পারেন।",
+  "NSPhotoLibraryAddUsageDescription": "এক্সপোর্ট করার সময় Max-Scope ধারণ করা নমুনার ছবি ও ভিডিও আপনার ফটো লাইব্রেরিতে সংরক্ষণ করে।",
+  "NSMicrophoneUsageDescription": "শব্দসহ নমুনার ভিডিও রেকর্ড করার সময় Max-Scope মাইক্রোফোন ব্যবহার করে।"
+}

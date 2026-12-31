@@ -1,10 +1,12 @@
-import type {
-  AIAnalysis,
-  AgeLevel,
-  BYOKProviderKind,
-  CameraViewportState,
-  IdentifyResponse,
-  Specimen
+import {
+  t as translateKey,
+  type AIAnalysis,
+  type AgeLevel,
+  type BYOKProviderKind,
+  type CameraViewportState,
+  type IdentifyResponse,
+  type Specimen,
+  type SupportedLocale
 } from '@max-scope/core';
 import type { PlatformInfo } from '../camera/source-manager';
 import { computeNormalizedView } from '../camera/viewport-math';
@@ -21,7 +23,8 @@ export type VideoSizeValidationResult = { ok: true } | { ok: false; message: str
  * Guards against reading oversized video clips into memory as base64 on mobile devices.
  */
 export function validateRecordedVideoSize(
-  sizeBytes: number | null | undefined
+  sizeBytes: number | null | undefined,
+  locale: SupportedLocale = 'en'
 ): VideoSizeValidationResult {
   if (
     typeof sizeBytes === 'number' &&
@@ -30,8 +33,7 @@ export function validateRecordedVideoSize(
   ) {
     return {
       ok: false,
-      message:
-        'That video is larger than 25 MB and cannot be saved safely on this device. Try recording a shorter clip.'
+      message: translateKey(locale, 'live.videoTooLarge')
     };
   }
   return { ok: true };
@@ -73,8 +75,9 @@ export interface CameraPermissionRecovery {
  */
 export function resolveCameraPermissionRecovery(
   permission: PermissionPromptState,
-  options?: { canAskAgain?: boolean }
+  options?: { canAskAgain?: boolean; locale?: SupportedLocale }
 ): CameraPermissionRecovery {
+  const locale = options?.locale ?? 'en';
   if (permission === 'granted') {
     return {
       blocked: false,
@@ -90,38 +93,35 @@ export function resolveCameraPermissionRecovery(
   if (permission === 'undetermined') {
     return {
       blocked: true,
-      title: 'Ready to Explore',
-      message:
-        'Allow camera access to view live specimens, or import a photo from your library instead.',
+      title: translateKey(locale, 'live.readyToExploreTitle'),
+      message: translateKey(locale, 'live.readyToExplorePermBody'),
       primaryAction: 'request-permission',
-      primaryLabel: 'Allow Camera',
+      primaryLabel: translateKey(locale, 'live.allowCamera'),
       fallbackAction: 'photo-import',
-      fallbackLabel: 'Import Photo'
+      fallbackLabel: translateKey(locale, 'live.importPhoto')
     };
   }
 
   if (options?.canAskAgain === false) {
     return {
       blocked: true,
-      title: 'Camera Access Blocked',
-      message:
-        'Camera permission is turned off. Open Settings to enable Camera access, or import a photo from your library instead.',
+      title: translateKey(locale, 'live.cameraBlockedTitle'),
+      message: translateKey(locale, 'live.cameraBlockedBody'),
       primaryAction: 'open-settings',
-      primaryLabel: 'Open Settings',
+      primaryLabel: translateKey(locale, 'live.openSettings'),
       fallbackAction: 'photo-import',
-      fallbackLabel: 'Import Photo'
+      fallbackLabel: translateKey(locale, 'live.importPhoto')
     };
   }
 
   return {
     blocked: true,
-    title: 'Camera Access Needed',
-    message:
-      'Max-Scope needs camera access for live viewing. Try allowing camera access again, or import a photo from your library instead.',
+    title: translateKey(locale, 'live.cameraNeededTitle'),
+    message: translateKey(locale, 'live.cameraNeededBody'),
     primaryAction: 'request-permission',
-    primaryLabel: 'Allow Camera',
+    primaryLabel: translateKey(locale, 'live.allowCamera'),
     fallbackAction: 'photo-import',
-    fallbackLabel: 'Import Photo'
+    fallbackLabel: translateKey(locale, 'live.importPhoto')
   };
 }
 
@@ -262,7 +262,10 @@ export interface RecordingGuardDecision {
 /**
  * Guard helper used by Live Scope and tab navigation before discarding an active recording.
  */
-export function evaluateRecordingTabSwitch(isRecording: boolean): RecordingGuardDecision {
+export function evaluateRecordingTabSwitch(
+  isRecording: boolean,
+  locale: SupportedLocale = 'en'
+): RecordingGuardDecision {
   if (!isRecording) {
     return {
       canSwitchImmediately: true,
@@ -275,11 +278,10 @@ export function evaluateRecordingTabSwitch(isRecording: boolean): RecordingGuard
 
   return {
     canSwitchImmediately: false,
-    title: 'Stop active recording?',
-    message:
-      'You are currently recording a specimen video. Switching tabs will stop and discard the recording.',
-    confirmLabel: 'Stop & Switch',
-    cancelLabel: 'Keep Recording'
+    title: translateKey(locale, 'app.recordingLeaveTitle'),
+    message: translateKey(locale, 'app.recordingLeaveMessage'),
+    confirmLabel: translateKey(locale, 'app.recordingStopAndSwitch'),
+    cancelLabel: translateKey(locale, 'app.recordingKeep')
   };
 }
 
@@ -355,6 +357,7 @@ export function buildAIAnalysisFromResponse(params: {
   provider: BYOKProviderKind;
   model: string;
   ageLevel: AgeLevel;
+  language?: SupportedLocale;
   response: IdentifyResponse;
   userGuess?: string;
   revealed: boolean;
@@ -364,6 +367,7 @@ export function buildAIAnalysisFromResponse(params: {
     provider: params.provider,
     model: params.model,
     ageLevel: params.ageLevel,
+    ...(params.language ? { language: params.language } : {}),
     title: params.response.title,
     identification: params.response.identification,
     confidence: params.response.confidence,

@@ -1,0 +1,6 @@
+{
+  "NSCameraUsageDescription": "Max-Scope usa la cámara para que puedas ver muestras y capturar fotos o videos en tu Cuaderno de Campo.",
+  "NSPhotoLibraryUsageDescription": "Max-Scope accede a tu fototeca para que puedas importar imágenes de muestras y guardar capturas.",
+  "NSPhotoLibraryAddUsageDescription": "Max-Scope guarda las fotos y videos de muestras en tu fototeca cuando los exportas.",
+  "NSMicrophoneUsageDescription": "Max-Scope usa el micrófono cuando grabas videos de muestras con sonido."
+}

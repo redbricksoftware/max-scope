@@ -1,9 +1,17 @@
-import type { AIConfidence, AIModelOption, AIProviderKind, AgeLevel, ChatMessage } from '../types';
+import type {
+  AIConfidence,
+  AIModelOption,
+  AIProviderKind,
+  AgeLevel,
+  ChatMessage,
+  SupportedLocale
+} from '../types';
 
 export interface IdentifyRequest {
   imageBase64: string;
   mimeType: string;
   ageLevel: AgeLevel;
+  locale?: SupportedLocale;
   userGuess?: string;
 }
 
@@ -24,6 +32,7 @@ export interface FollowUpRequest {
   history: ChatMessage[];
   question: string;
   ageLevel: AgeLevel;
+  locale?: SupportedLocale;
   imageBase64?: string;
   mimeType?: string;
 }
@@ -38,6 +47,7 @@ export interface QuestVerifyRequest {
   questTitle: string;
   stepPrompt: string;
   ageLevel: AgeLevel;
+  locale?: SupportedLocale;
 }
 
 export interface QuestVerifyResponse {

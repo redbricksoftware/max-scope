@@ -46,6 +46,7 @@ describe('ConfigStore', () => {
       workspacePath: defaultWorkspaceDir,
       workspaceName: 'Max-Scope',
       ageLevel: '10-13',
+      language: 'en',
       activeProvider: 'anthropic',
       models: { ...DEFAULT_MODELS },
       apiKeys: {
@@ -58,6 +59,19 @@ describe('ConfigStore', () => {
     });
     expect(await store.isPinEnabled()).toBe(false);
     expect(await store.getDecryptedApiKey('anthropic')).toBeNull();
+  });
+
+  it('persists language changes, supports defaultLanguage, and rejects unsupported locales', async () => {
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true), Date.now, 'es');
+    expect((await store.getSettingsView()).language).toBe('es');
+
+    const updated = await store.setLanguage('ar');
+    expect(updated.language).toBe('ar');
+
+    const reloaded = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+    expect((await reloaded.getSettingsView()).language).toBe('ar');
+
+    await expect(store.setLanguage('zz' as never)).rejects.toThrow('Unsupported language');
   });
 
   it('auto-activates first configured provider, preserves it on second key, and falls back on clear', async () => {
@@ -280,6 +294,45 @@ describe('ConfigStore', () => {
       const info = await stat(join(userDataDir, 'config.json'));
       expect(info.mode & 0o777).toBe(0o600);
     }
+  });
+
+  it('throttles PIN attempts after 5 consecutive failures and resets after cooldown or success', async () => {
+    let clock = 1_000_000;
+    const store = new ConfigStore(
+      userDataDir,
+      defaultWorkspaceDir,
+      createMockCipher(true),
+      () => clock
+    );
+    await store.setPin('2468');
+
+    for (let i = 0; i < 5; i += 1) {
+      expect(await store.verifyPin('0000')).toBe(false);
+    }
+
+    await expect(store.verifyPin('2468')).rejects.toThrow(/Too many incorrect PIN attempts/i);
+    await expect(store.disablePin('2468')).rejects.toThrow(/Too many incorrect PIN attempts/i);
+
+    // Advance past 30s cooldown -> valid PIN works and clears lockout state
+    clock += 30_001;
+    expect(await store.verifyPin('2468')).toBe(true);
+
+    // Also verify resetPinAndClearKeys clears lockout immediately
+    for (let i = 0; i < 5; i += 1) {
+      expect(await store.verifyPin('1111')).toBe(false);
+    }
+    await expect(store.verifyPin('2468')).rejects.toThrow(PinRequiredError);
+    await store.resetPinAndClearKeys();
+    expect(await store.isPinEnabled()).toBe(false);
+  });
+
+  it('rejects unsupported provider, age level, and blank workspace folder paths', async () => {
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+    await expect(store.setAgeLevel('99+' as never)).rejects.toThrow('Unsupported age level');
+    await expect(store.setActiveProvider('bogus' as never)).rejects.toThrow(
+      'Unsupported AI provider'
+    );
+    await expect(store.setWorkspaceFolder('   ')).rejects.toThrow('cannot be empty');
   });
 });
 

@@ -1,3 +1,7 @@
+import type { LocaleInfo, SupportedLocale, TextDirection } from './i18n/types';
+
+export type { LocaleInfo, SupportedLocale, TextDirection };
+
 export type AgeLevel = '6-9' | '10-13' | '14+';
 
 export type BYOKProviderKind = 'anthropic' | 'gemini' | 'openai';
@@ -49,6 +53,7 @@ export interface AppSettingsView {
   workspacePath: string;
   workspaceName: string;
   ageLevel: AgeLevel;
+  language: SupportedLocale;
   activeProvider: BYOKProviderKind;
   models: Record<BYOKProviderKind, string>;
   apiKeys: Record<BYOKProviderKind, ApiKeyStatus>;
@@ -81,6 +86,7 @@ export interface AIAnalysis {
   provider: BYOKProviderKind;
   model: string;
   ageLevel: AgeLevel;
+  language?: SupportedLocale;
   title: string;
   identification: string;
   confidence: AIConfidence;

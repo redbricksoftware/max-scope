@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Microscope } from 'lucide-react';
+import { detectDeviceLocale, t as translateKey } from '@shared/i18n';
 import type {
   ActiveQuestStepRef,
   AgeLevel,
@@ -8,6 +9,7 @@ import type {
   Specimen,
   WorkspaceInfo
 } from '@shared/types';
+import { I18nProvider } from './i18n/I18nContext';
 import { FieldNotebookView } from './components/FieldNotebookView';
 import { LiveScopeView } from './components/LiveScopeView';
 import { ScienceQuestsView } from './components/ScienceQuestsView';
@@ -30,6 +32,8 @@ export function App() {
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
 
+  const activeLocale = settings?.language ?? detectDeviceLocale();
+
   const reloadWorkspaceData = useCallback(async () => {
     const [nextSpecimens, nextQuests] = await Promise.all([
       window.maxScope.listSpecimens(),
@@ -39,40 +43,43 @@ export function App() {
     setQuests(nextQuests);
   }, []);
 
+  const loadInitial = useCallback(async (isCancelled: () => boolean = () => false) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [initialSettings, initialSpecimens, initialQuests] = await Promise.all([
+        window.maxScope.getSettings(),
+        window.maxScope.listSpecimens(),
+        window.maxScope.listQuests()
+      ]);
+      if (isCancelled()) {
+        return;
+      }
+      setSettings(initialSettings);
+      setSpecimens(initialSpecimens);
+      setQuests(initialQuests);
+    } catch (err) {
+      if (!isCancelled()) {
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : translateKey(detectDeviceLocale(), 'app.loadErrorFallback')
+        );
+      }
+    } finally {
+      if (!isCancelled()) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-
-    const loadInitial = async () => {
-      try {
-        const [initialSettings, initialSpecimens, initialQuests] = await Promise.all([
-          window.maxScope.getSettings(),
-          window.maxScope.listSpecimens(),
-          window.maxScope.listQuests()
-        ]);
-        if (cancelled) {
-          return;
-        }
-        setSettings(initialSettings);
-        setSpecimens(initialSpecimens);
-        setQuests(initialQuests);
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(
-            err instanceof Error ? err.message : 'Could not load Max-Scope workspace data.'
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-
-    void loadInitial();
+    void loadInitial(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadInitial]);
 
   const handleTabChange = useCallback(
     (nextTab: AppTab) => {
@@ -81,7 +88,7 @@ export function App() {
       }
       if (isRecording && nextTab !== 'live') {
         const confirmed = window.confirm(
-          'A video recording is in progress. Switching tabs will stop and discard it. Switch anyway?'
+          translateKey(activeLocale, 'app.recordingLeaveConfirm')
         );
         if (!confirmed) {
           return;
@@ -89,7 +96,7 @@ export function App() {
       }
       setActiveTab(nextTab);
     },
-    [activeTab, isRecording]
+    [activeLocale, activeTab, isRecording]
   );
 
   const handleAgeLevelChange = async (ageLevel: AgeLevel) => {
@@ -100,7 +107,9 @@ export function App() {
       const updated = await window.maxScope.updateSettings({ ageLevel });
       setSettings(updated);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Could not update discovery depth.');
+      setLoadError(
+        err instanceof Error ? err.message : translateKey(activeLocale, 'app.updateDepthError')
+      );
     }
   };
 
@@ -212,118 +221,138 @@ export function App() {
       setSettings(updatedSettings);
       await handleWorkspaceChanged(info);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Could not switch workspace folder.');
+      setLoadError(
+        err instanceof Error ? err.message : translateKey(activeLocale, 'app.switchWorkspaceError')
+      );
     }
   };
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center bg-lab-bg text-slate-600">
-        <div className="flex flex-col items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-lab-teal to-lab-indigo text-white shadow-sm">
-            <Microscope className="h-6 w-6 animate-pulse" aria-hidden="true" />
+      <I18nProvider locale={activeLocale}>
+        <div className="flex h-full items-center justify-center bg-lab-bg text-slate-600">
+          <div className="flex flex-col items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-lab-teal to-lab-indigo text-white shadow-sm">
+              <Microscope className="h-6 w-6 animate-pulse" aria-hidden="true" />
+            </div>
+            <p className="text-sm font-semibold">
+              {translateKey(activeLocale, 'app.openingDesktop')}
+            </p>
           </div>
-          <p className="text-sm font-semibold">Opening Max-Scope Discovery Lab...</p>
         </div>
-      </div>
+      </I18nProvider>
     );
   }
 
   if (!settings) {
     return (
-      <div className="flex h-full items-center justify-center bg-lab-bg p-6">
-        <div className="max-w-md rounded-2xl border border-red-200 bg-white p-6 text-center shadow-sm">
-          <h1 className="text-lg font-bold text-slate-900">Unable to load Max-Scope</h1>
-          <p className="mt-2 text-sm text-slate-600">
-            {loadError ?? 'Workspace settings could not be initialized.'}
-          </p>
+      <I18nProvider locale={activeLocale}>
+        <div className="flex h-full items-center justify-center bg-lab-bg p-6">
+          <div className="max-w-md rounded-2xl border border-red-200 bg-white p-6 text-center shadow-sm">
+            <h1 className="text-lg font-bold text-slate-900">
+              {translateKey(activeLocale, 'app.loadErrorTitle')}
+            </h1>
+            <p className="mt-2 text-sm text-slate-600">
+              {loadError ?? translateKey(activeLocale, 'app.loadErrorFallback')}
+            </p>
+            <button
+              type="button"
+              onClick={() => void loadInitial()}
+              className="mt-4 inline-flex items-center justify-center rounded-xl bg-lab-teal px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-teal-700"
+            >
+              {translateKey(activeLocale, 'common.retry')}
+            </button>
+          </div>
         </div>
-      </div>
+      </I18nProvider>
     );
   }
 
   return (
-    <div className="flex h-full flex-col bg-lab-bg text-slate-900">
-      <TopNav
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        ageLevel={settings.ageLevel}
-        onAgeLevelChange={handleAgeLevelChange}
-        workspaceName={settings.workspaceName}
-        pinEnabled={settings.pinEnabled}
-        onChooseFolder={handleChooseFolderFromNav}
-        onOpenSettings={() => openSettings('ai')}
-      />
+    <I18nProvider locale={settings.language}>
+      <div className="flex h-full flex-col bg-lab-bg text-slate-900">
+        <TopNav
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          ageLevel={settings.ageLevel}
+          onAgeLevelChange={handleAgeLevelChange}
+          workspaceName={settings.workspaceName}
+          pinEnabled={settings.pinEnabled}
+          onChooseFolder={handleChooseFolderFromNav}
+          onOpenSettings={() => openSettings('ai')}
+        />
 
-      {loadError && (
-        <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-700">
-          <span>{loadError}</span>
-          <button
-            type="button"
-            onClick={() => setLoadError(null)}
-            className="font-semibold underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      <main
-        className={`min-h-0 flex-1 ${
-          activeTab === 'live' ? 'overflow-hidden p-3' : 'overflow-auto p-4'
-        }`}
-      >
-        {activeTab === 'live' && (
-          <LiveScopeView
-            settings={settings}
-            specimens={specimens}
-            activeQuestStep={activeQuestStep}
-            onClearActiveQuestStep={() => setActiveQuestStep(null)}
-            onOpenSettings={() => openSettings('ai')}
-            onSpecimenCreated={handleSpecimenCreated}
-            onSpecimenUpdated={handleSpecimenUpdated}
-            onQuestVerified={handleQuestVerified}
-            onOpenSpecimenInNotebook={handleOpenSpecimenInNotebook}
-            onRecordingChange={setIsRecording}
-          />
+        {loadError && (
+          <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-700">
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => setLoadError(null)}
+              className="font-semibold underline"
+            >
+              {translateKey(settings.language, 'common.dismiss')}
+            </button>
+          </div>
         )}
 
-        {activeTab === 'notebook' && (
-          <FieldNotebookView
-            specimens={specimens}
-            selectedSpecimenId={selectedSpecimenId}
-            ageLevel={settings.ageLevel}
-            hasApiKey={Boolean(settings.apiKeys[settings.activeProvider]?.configured)}
-            activeQuestStep={activeQuestStep}
-            onSelectSpecimen={setSelectedSpecimenId}
-            onOpenSettings={() => openSettings('ai')}
-            onSpecimenUpdated={handleSpecimenUpdated}
-            onSpecimenDeleted={handleSpecimenDeleted}
-            onQuestVerified={handleQuestVerified}
-          />
-        )}
+        <main
+          className={`min-h-0 flex-1 ${
+            activeTab === 'live' ? 'overflow-hidden p-3' : 'overflow-auto p-4'
+          }`}
+        >
+          {activeTab === 'live' && (
+            <LiveScopeView
+              settings={settings}
+              specimens={specimens}
+              activeQuestStep={activeQuestStep}
+              onClearActiveQuestStep={() => setActiveQuestStep(null)}
+              onOpenSettings={() => openSettings('ai')}
+              onSpecimenCreated={handleSpecimenCreated}
+              onSpecimenUpdated={handleSpecimenUpdated}
+              onQuestVerified={handleQuestVerified}
+              onOpenSpecimenInNotebook={handleOpenSpecimenInNotebook}
+              onRecordingChange={setIsRecording}
+            />
+          )}
 
-        {activeTab === 'quests' && (
-          <ScienceQuestsView
-            quests={quests}
-            specimens={specimens}
-            onActivateQuestStep={handleActivateQuestStep}
-            onQuestsChanged={handleQuestsChanged}
-            onQuestUpdated={handleQuestUpdated}
-            onOpenSpecimenInNotebook={handleOpenSpecimenInNotebook}
-          />
-        )}
-      </main>
+          {activeTab === 'notebook' && (
+            <FieldNotebookView
+              specimens={specimens}
+              selectedSpecimenId={selectedSpecimenId}
+              ageLevel={settings.ageLevel}
+              hasApiKey={Boolean(settings.apiKeys[settings.activeProvider]?.configured)}
+              activeQuestStep={activeQuestStep}
+              onSelectSpecimen={setSelectedSpecimenId}
+              onOpenSettings={() => openSettings('ai')}
+              onOpenLiveScope={() => setActiveTab('live')}
+              onSpecimenUpdated={handleSpecimenUpdated}
+              onSpecimenDeleted={handleSpecimenDeleted}
+              onQuestVerified={handleQuestVerified}
+            />
+          )}
 
-      <SettingsModal
-        isOpen={settingsOpen}
-        settings={settings}
-        onClose={handleCloseSettings}
-        onSettingsUpdated={setSettings}
-        onWorkspaceChanged={handleWorkspaceChanged}
-        initialSection={settingsSection}
-        notice={settingsNotice}
-      />
-    </div>
+          {activeTab === 'quests' && (
+            <ScienceQuestsView
+              quests={quests}
+              specimens={specimens}
+              onActivateQuestStep={handleActivateQuestStep}
+              onQuestsChanged={handleQuestsChanged}
+              onQuestUpdated={handleQuestUpdated}
+              onOpenSpecimenInNotebook={handleOpenSpecimenInNotebook}
+            />
+          )}
+        </main>
+
+        <SettingsModal
+          isOpen={settingsOpen}
+          settings={settings}
+          onClose={handleCloseSettings}
+          onSettingsUpdated={setSettings}
+          onWorkspaceChanged={handleWorkspaceChanged}
+          initialSection={settingsSection}
+          notice={settingsNotice}
+        />
+      </div>
+    </I18nProvider>
   );
 }

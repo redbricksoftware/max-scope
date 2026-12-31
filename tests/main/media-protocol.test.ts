@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -186,5 +186,64 @@ describe('handleMediaRequest', () => {
     );
     expect(inverted.status).toBe(416);
     expect(inverted.headers.get('Content-Range')).toBe('bytes */10');
+  });
+
+  it('rejects symlinks escaping mediaDir, directories, disallowed methods, and supports HEAD', async () => {
+    const outsideFile = join(workspaceDir, 'outside.txt');
+    await writeFile(outsideFile, 'outside-secret');
+    await symlink(outsideFile, join(mediaDir, 'escape.jpg'));
+
+    const symlinkRes = await handleMediaRequest(
+      new Request('maxscope-media://file/escape.jpg'),
+      (n) => storage.resolveMediaPath(n)
+    );
+    expect(symlinkRes.status).toBe(403);
+    expect(await symlinkRes.text()).not.toContain('outside-secret');
+
+    await mkdir(join(mediaDir, 'folder.jpg'));
+    const dirRes = await handleMediaRequest(
+      new Request('maxscope-media://file/folder.jpg'),
+      (n) => storage.resolveMediaPath(n)
+    );
+    expect(dirRes.status).toBe(403);
+
+    const postRes = await handleMediaRequest(
+      new Request('maxscope-media://file/sample.jpg', { method: 'POST' }),
+      (n) => storage.resolveMediaPath(n)
+    );
+    expect(postRes.status).toBe(405);
+
+    const malformedRes = await handleMediaRequest(
+      { url: 'http://example.com/bad', method: 'GET', headers: new Headers() } as Request,
+      (n) => storage.resolveMediaPath(n)
+    );
+    expect(malformedRes.status).toBe(400);
+
+    const missingNameRes = await handleMediaRequest(
+      { url: 'maxscope-media://file/', method: 'GET', headers: new Headers() } as Request,
+      (n) => storage.resolveMediaPath(n)
+    );
+    expect(missingNameRes.status).toBe(400);
+
+    const content = Buffer.from('head-test-bytes!');
+    await writeFile(join(mediaDir, 'head.webm'), content);
+    const headFull = await handleMediaRequest(
+      new Request('maxscope-media://file/head.webm', { method: 'HEAD' }),
+      (n) => storage.resolveMediaPath(n)
+    );
+    expect(headFull.status).toBe(200);
+    expect(headFull.headers.get('Content-Length')).toBe(String(content.byteLength));
+    expect((await headFull.arrayBuffer()).byteLength).toBe(0);
+
+    const headRange = await handleMediaRequest(
+      new Request('maxscope-media://file/head.webm', {
+        method: 'HEAD',
+        headers: { Range: 'bytes=0-3' }
+      }),
+      (n) => storage.resolveMediaPath(n)
+    );
+    expect(headRange.status).toBe(206);
+    expect(headRange.headers.get('Content-Length')).toBe('4');
+    expect((await headRange.arrayBuffer()).byteLength).toBe(0);
   });
 });

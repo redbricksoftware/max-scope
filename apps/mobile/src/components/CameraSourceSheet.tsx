@@ -10,12 +10,14 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, Check, Images, Info, RefreshCw, Usb, X } from 'lucide-react-native';
+import type { TranslationKey } from '@max-scope/core';
 import type {
   CameraSourceState,
   PlatformInfo,
   UsbMicroscopeDevice
 } from '../camera/source-manager';
-import { IPHONE_USB_GUIDANCE_MESSAGE, shouldShowIphoneUsbNotice } from '../screens/live-scope-logic';
+import { useI18n } from '../i18n/I18nContext';
+import { shouldShowIphoneUsbNotice } from '../screens/live-scope-logic';
 import { theme } from '../theme';
 
 export interface CameraSourceSheetProps {
@@ -27,18 +29,18 @@ export interface CameraSourceSheetProps {
   onRefresh: () => void;
 }
 
-function sourceSubtitle(device: UsbMicroscopeDevice): string {
+function sourceSubtitleKey(device: UsbMicroscopeDevice): TranslationKey {
   switch (device.source) {
     case 'builtin-back':
-      return 'Back camera (great with a clip-on lens)';
+      return 'live.sourceBackCamera';
     case 'builtin-front':
-      return 'Front camera';
+      return 'live.sourceFrontCamera';
     case 'usb-uvc':
       return device.hasPermission === false
-        ? 'USB Microscope — tap to grant permission'
-        : 'External USB Microscope';
+        ? 'live.sourceUsbPermission'
+        : 'live.sourceUsbExternal';
     case 'photo-import':
-      return 'Pick a photo saved on this device';
+      return 'live.sourcePhotoImport';
   }
 }
 
@@ -64,6 +66,7 @@ export function CameraSourceSheet({
   onSelectSource,
   onRefresh
 }: CameraSourceSheetProps) {
+  const { isRTL, t } = useI18n();
   const insets = useSafeAreaInsets();
   const [tappedUsb, setTappedUsb] = useState(false);
 
@@ -72,7 +75,7 @@ export function CameraSourceSheet({
     tappedUsb
   });
   const bannerMessage = showIphoneNotice
-    ? sourceState.guidanceMessage || IPHONE_USB_GUIDANCE_MESSAGE
+    ? sourceState.guidanceMessage || t('live.usbIphoneGuidance')
     : sourceState.guidanceMessage;
   const hasUsbDevice = sourceState.sources.some((device) => device.source === 'usb-uvc');
 
@@ -93,19 +96,27 @@ export function CameraSourceSheet({
         <Pressable
           style={styles.backdropDismiss}
           onPress={handleClose}
-          accessibilityLabel="Close camera source picker"
+          accessibilityLabel={t('live.closeSourcePicker')}
         />
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, theme.spacing.md) }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              paddingBottom: Math.max(insets.bottom, theme.spacing.md),
+              direction: isRTL ? 'rtl' : 'ltr'
+            }
+          ]}
+        >
           <View style={styles.handle} />
 
           <View style={styles.header}>
-            <Text style={styles.title}>Camera Source</Text>
+            <Text style={styles.title}>{t('live.cameraSource')}</Text>
             <View style={styles.headerActions}>
               <TouchableOpacity
                 style={styles.iconButton}
                 onPress={onRefresh}
                 accessibilityRole="button"
-                accessibilityLabel="Refresh camera sources"
+                accessibilityLabel={t('live.refreshSources')}
               >
                 <RefreshCw size={20} color={theme.colors.textSecondary} />
               </TouchableOpacity>
@@ -113,7 +124,7 @@ export function CameraSourceSheet({
                 style={styles.iconButton}
                 onPress={handleClose}
                 accessibilityRole="button"
-                accessibilityLabel="Close"
+                accessibilityLabel={t('common.close')}
               >
                 <X size={22} color={theme.colors.slate} />
               </TouchableOpacity>
@@ -152,7 +163,7 @@ export function CameraSourceSheet({
                     <Text style={[styles.sourceName, isSelected && styles.sourceNameSelected]}>
                       {device.name}
                     </Text>
-                    <Text style={styles.sourceSubtitle}>{sourceSubtitle(device)}</Text>
+                    <Text style={styles.sourceSubtitle}>{t(sourceSubtitleKey(device))}</Text>
                   </View>
                   {isSelected ? <Check size={22} color={theme.colors.teal} /> : null}
                 </TouchableOpacity>
@@ -170,10 +181,8 @@ export function CameraSourceSheet({
                   <Usb size={20} color={theme.colors.textMuted} />
                 </View>
                 <View style={styles.sourceTextWrap}>
-                  <Text style={styles.usbInfoTitle}>USB Microscope (Not supported on iPhone)</Text>
-                  <Text style={styles.sourceSubtitle}>
-                    Tap to see clip-on lens &amp; photo import options
-                  </Text>
+                  <Text style={styles.usbInfoTitle}>{t('live.usbIphoneNotSupported')}</Text>
+                  <Text style={styles.sourceSubtitle}>{t('live.usbIphoneLearnMore')}</Text>
                 </View>
               </TouchableOpacity>
             ) : null}

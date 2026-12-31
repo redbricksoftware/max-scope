@@ -29,6 +29,8 @@ import {
   Video,
   X
 } from 'lucide-react';
+import { getSpecimenDisplayTitle as getCoreSpecimenDisplayTitle } from '@max-scope/core/specimen-helpers';
+import type { SupportedLocale } from '@shared/i18n';
 import type {
   ActiveQuestStepRef,
   AppSettingsView,
@@ -36,6 +38,7 @@ import type {
   QuestWithProgress,
   Specimen
 } from '@shared/types';
+import { useI18n } from '../i18n/I18nContext';
 import { useCamera, type CameraResolutionPreset } from '../hooks/useCamera';
 import {
   captureVideoFrame,
@@ -167,13 +170,19 @@ function formatErrorMessage(err: unknown, fallback: string): string {
   return cleaned || fallback;
 }
 
-function getSpecimenDisplayTitle(specimen: Specimen): string {
+function getSpecimenDisplayTitle(
+  specimen: Specimen,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useI18n>['t']
+): string {
   if (specimen.aiAnalysis && !specimen.aiAnalysis.revealed) {
-    return 'Mystery Specimen';
+    return t('specimen.mystery');
   }
-  const trimmed = specimen.title.trim();
-  if (trimmed) return trimmed;
-  return specimen.type === 'video' ? 'Untitled Video' : 'Untitled Photo';
+  const hasExplicitTitle = Boolean(specimen.title.trim() || specimen.aiAnalysis?.title.trim());
+  if (hasExplicitTitle) {
+    return getCoreSpecimenDisplayTitle(specimen, locale);
+  }
+  return specimen.type === 'video' ? t('specimen.untitledVideo') : t('specimen.untitledPhoto');
 }
 
 function mediaUrlFor(fileName: string): string {
@@ -192,6 +201,7 @@ export function LiveScopeView({
   onOpenSpecimenInNotebook,
   onRecordingChange
 }: LiveScopeViewProps) {
+  const { locale, t } = useI18n();
   const {
     devices,
     selectedDeviceId,
@@ -360,6 +370,62 @@ export function LiveScopeView({
     return () => el.removeEventListener('wheel', handleWheel);
   }, [status]);
 
+  // Keyboard shortcuts: Escape cancels setCenterMode; +/= zoom in, - zoom out, 0 fit view.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && viewport.setCenterMode) {
+        setViewport((prev) => ({ ...prev, setCenterMode: false }));
+        return;
+      }
+      if (status !== 'ready') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setViewport((prev) => {
+          const nextZoom = roundZoom(prev.zoom + ZOOM_STEP);
+          const clampedPan = clampPanForViewport(
+            nextZoom,
+            prev.centerX,
+            prev.centerY,
+            prev.panX,
+            prev.panY
+          );
+          return { ...prev, zoom: nextZoom, panX: clampedPan.panX, panY: clampedPan.panY };
+        });
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setViewport((prev) => {
+          const nextZoom = roundZoom(prev.zoom - ZOOM_STEP);
+          const clampedPan = clampPanForViewport(
+            nextZoom,
+            prev.centerX,
+            prev.centerY,
+            prev.panX,
+            prev.panY
+          );
+          return { ...prev, zoom: nextZoom, panX: clampedPan.panX, panY: clampedPan.panY };
+        });
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setViewport((prev) => ({ ...prev, zoom: 1, panX: 0, panY: 0 }));
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [status, viewport.setCenterMode]);
+
   // Cleanup recorder and timers on unmount.
   useEffect(() => {
     unmountedRef.current = false;
@@ -472,7 +538,7 @@ export function LiveScopeView({
         panY: 0,
         setCenterMode: false
       }));
-      showToast('Optical center updated');
+      showToast(t('live.opticalCenterUpdated'));
       return;
     }
 
@@ -549,9 +615,9 @@ export function LiveScopeView({
           : {})
       });
       onSpecimenCreated(saved);
-      showToast('Photo saved to Field Notebook!');
+      showToast(t('live.photoSaved'));
     } catch (err) {
-      setCaptureError(formatErrorMessage(err, 'Failed to capture photo.'));
+      setCaptureError(formatErrorMessage(err, t('live.photoCaptureFailed')));
     } finally {
       setCapturingPhoto(false);
     }
@@ -572,13 +638,13 @@ export function LiveScopeView({
     if (!video || !stream || status !== 'ready' || isRecording || savingVideo) return;
 
     if (typeof MediaRecorder === 'undefined') {
-      setCaptureError('Video recording is not supported in this environment.');
+      setCaptureError(t('live.videoUnsupported'));
       return;
     }
 
     const videoTracks = stream.getVideoTracks();
     if (videoTracks.length === 0) {
-      setCaptureError('No video track available to record.');
+      setCaptureError(t('live.noVideoTrack'));
       return;
     }
 
@@ -614,14 +680,28 @@ export function LiveScopeView({
         }
       };
 
+      const primaryTrack = videoTracks[0];
+      const handleTrackEnded = () => {
+        if (recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // Ignore already-stopped errors.
+          }
+        }
+      };
+      primaryTrack.addEventListener?.('ended', handleTrackEnded);
+
       recorder.onerror = () => {
+        primaryTrack.removeEventListener?.('ended', handleTrackEnded);
         if (!unmountedRef.current) {
-          setCaptureError('Recording encountered an error.');
+          setCaptureError(t('live.recordingError'));
           setIsRecording(false);
         }
       };
 
       recorder.onstop = () => {
+        primaryTrack.removeEventListener?.('ended', handleTrackEnded);
         if (recordingTimerRef.current !== null) {
           window.clearInterval(recordingTimerRef.current);
           recordingTimerRef.current = null;
@@ -639,7 +719,7 @@ export function LiveScopeView({
         setRecordingElapsedMs(0);
 
         if (blob.size === 0) {
-          setCaptureError('Recording was empty and could not be saved.');
+          setCaptureError(t('live.recordingEmpty'));
           return;
         }
 
@@ -659,11 +739,11 @@ export function LiveScopeView({
           .then((saved) => {
             if (unmountedRef.current) return;
             onSpecimenCreated(saved);
-            showToast('Video saved to Field Notebook!');
+            showToast(t('live.videoSaved'));
           })
           .catch((err) => {
             if (unmountedRef.current) return;
-            setCaptureError(formatErrorMessage(err, 'Failed to save video.'));
+            setCaptureError(formatErrorMessage(err, t('live.videoSaveFailed')));
           })
           .finally(() => {
             if (!unmountedRef.current) {
@@ -680,7 +760,7 @@ export function LiveScopeView({
         setRecordingElapsedMs(Date.now() - recordingStartRef.current);
       }, 250);
     } catch (err) {
-      setCaptureError(formatErrorMessage(err, 'Could not start video recording.'));
+      setCaptureError(formatErrorMessage(err, t('live.recordingStartError')));
       setIsRecording(false);
     }
   };
@@ -753,11 +833,12 @@ export function LiveScopeView({
         imageBase64: aiFrame.base64,
         mimeType: 'image/jpeg',
         ageLevel: settings.ageLevel,
+        locale: settings.language,
         revealImmediately: true
       });
       onSpecimenUpdated(identified);
     } catch (err) {
-      const msg = formatErrorMessage(err, 'Could not analyze this specimen.');
+      const msg = formatErrorMessage(err, t('live.analyzeError'));
       if (savedSpecimen) {
         setAiError(msg);
       } else {
@@ -787,7 +868,7 @@ export function LiveScopeView({
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5">
             <label htmlFor="camera-select" className="text-[11px] font-semibold text-slate-500">
-              Camera
+              {t('live.camera')}
             </label>
             <select
               id="camera-select"
@@ -797,7 +878,7 @@ export function LiveScopeView({
               className="max-w-[200px] rounded-lg border border-lab-border bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-lab-teal focus:outline-none focus:ring-2 focus:ring-lab-teal/20 disabled:opacity-60"
             >
               {devices.length === 0 ? (
-                <option value="">No camera found</option>
+                <option value="">{t('live.noCameraFound')}</option>
               ) : (
                 devices.map((device) => (
                   <option key={device.deviceId} value={device.deviceId}>
@@ -810,8 +891,8 @@ export function LiveScopeView({
               type="button"
               onClick={() => void refreshDevices()}
               disabled={isRecording}
-              title="Refresh cameras"
-              aria-label="Refresh cameras"
+              title={t('live.refreshCameras')}
+              aria-label={t('live.refreshCameras')}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-lab-border bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -822,7 +903,7 @@ export function LiveScopeView({
 
           <div className="flex items-center gap-1.5">
             <label htmlFor="resolution-select" className="text-[11px] font-semibold text-slate-500">
-              Resolution
+              {t('live.resolution')}
             </label>
             <select
               id="resolution-select"
@@ -857,7 +938,7 @@ export function LiveScopeView({
               : 'border-lab-border bg-slate-50 text-slate-600 hover:bg-slate-100'
           }`}
         >
-          <span>Guess First</span>
+          <span>{t('live.guessFirst')}</span>
           <span
             className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
               guessFirstMode ? 'bg-lab-amber' : 'bg-slate-300'
@@ -865,7 +946,9 @@ export function LiveScopeView({
           >
             <span
               className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
-                guessFirstMode ? 'translate-x-3.5' : 'translate-x-0.5'
+                guessFirstMode
+                  ? 'translate-x-3.5 rtl:-translate-x-3.5'
+                  : 'translate-x-0.5 rtl:-translate-x-0.5'
               }`}
             />
           </span>
@@ -876,15 +959,15 @@ export function LiveScopeView({
       <div className="flex min-h-0 flex-1 gap-3">
         {/* Left Slim Viewport Toolbar */}
         <aside
-          aria-label="Viewport controls"
+          aria-label={t('live.viewportControls')}
           className="flex w-14 shrink-0 flex-col items-center gap-1.5 rounded-xl border border-lab-border bg-lab-surface p-1.5 shadow-sm"
         >
           <button
             type="button"
             onClick={() => applyZoom(viewport.zoom + ZOOM_STEP)}
             disabled={viewport.zoom >= MAX_ZOOM || !canCapture}
-            title="Zoom in (+25%)"
-            aria-label="Zoom in"
+            title={t('live.zoomInTitle')}
+            aria-label={t('common.zoomIn')}
             className="flex h-9 w-9 items-center justify-center rounded-lg border border-lab-border bg-slate-50 text-slate-700 transition hover:bg-teal-50 hover:text-lab-teal disabled:opacity-40"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -898,8 +981,8 @@ export function LiveScopeView({
             type="button"
             onClick={() => applyZoom(viewport.zoom - ZOOM_STEP)}
             disabled={viewport.zoom <= MIN_ZOOM || !canCapture}
-            title="Zoom out (-25%)"
-            aria-label="Zoom out"
+            title={t('live.zoomOutTitle')}
+            aria-label={t('common.zoomOut')}
             className="flex h-9 w-9 items-center justify-center rounded-lg border border-lab-border bg-slate-50 text-slate-700 transition hover:bg-teal-50 hover:text-lab-teal disabled:opacity-40"
           >
             <Minus className="h-4 w-4" aria-hidden="true" />
@@ -909,12 +992,12 @@ export function LiveScopeView({
             type="button"
             onClick={handleFit}
             disabled={viewport.zoom === 1 && viewport.panX === 0 && viewport.panY === 0}
-            title="Fit full view"
-            aria-label="Fit view"
+            title={t('live.fitFullView')}
+            aria-label={t('common.fitView')}
             className="flex h-8 w-full items-center justify-center gap-1 rounded-lg text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
           >
             <Maximize2 className="h-3 w-3" aria-hidden="true" />
-            Fit
+            {t('common.fit')}
           </button>
 
           <div className="my-0.5 h-px w-8 bg-lab-border" aria-hidden="true" />
@@ -925,8 +1008,8 @@ export function LiveScopeView({
             onClick={() =>
               setViewport((prev) => ({ ...prev, crosshairVisible: !prev.crosshairVisible }))
             }
-            title="Toggle crosshair overlay"
-            aria-label="Toggle crosshair"
+            title={t('live.toggleCrosshairTitle')}
+            aria-label={t('live.toggleCrosshair')}
             className={`flex h-9 w-9 items-center justify-center rounded-lg border transition ${
               viewport.crosshairVisible
                 ? 'border-lab-teal bg-teal-50 text-lab-teal'
@@ -943,8 +1026,8 @@ export function LiveScopeView({
             onClick={() =>
               setViewport((prev) => ({ ...prev, setCenterMode: !prev.setCenterMode }))
             }
-            title="Click specimen to set optical center"
-            aria-label="Set center"
+            title={t('live.setCenterTitle')}
+            aria-label={t('live.setCenter')}
             className={`flex h-9 w-9 items-center justify-center rounded-lg border transition disabled:opacity-40 ${
               viewport.setCenterMode
                 ? 'border-lab-amber bg-amber-50 text-amber-700 ring-2 ring-lab-amber/30'
@@ -958,24 +1041,25 @@ export function LiveScopeView({
             <button
               type="button"
               onClick={handleResetCenter}
-              title="Reset optical center to middle"
-              aria-label="Reset center"
+              title={t('live.resetCenterTitle')}
+              aria-label={t('live.resetCenter')}
               className="mt-auto flex w-full flex-col items-center gap-0.5 rounded-lg border border-amber-200 bg-amber-50 px-1 py-1.5 text-[9px] font-bold leading-tight text-amber-800 transition hover:bg-amber-100"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Reset</span>
+              <span>{t('common.reset')}</span>
             </button>
           )}
         </aside>
 
-        {/* Center Dark Charcoal Live Viewport */}
+        {/* Center Dark Charcoal Live Viewport (keep physical LTR for video/crosshair coordinates) */}
         <div
           ref={viewportContainerRef}
+          dir="ltr"
           className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-lab-charcoal shadow-inner"
         >
           {/* Active Quest Banner */}
           {activeQuestStep && (
-            <div className="absolute left-3 right-3 top-3 z-20 flex items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 backdrop-blur-sm">
+            <div className="absolute left-3 right-3 top-3 z-20 flex items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 backdrop-blur-sm" dir={locale === 'ar' || locale === 'ur' ? 'rtl' : 'ltr'}>
               <div className="flex min-w-0 items-center gap-2">
                 <Compass className="h-4 w-4 shrink-0 text-lab-amber" aria-hidden="true" />
                 <div className="min-w-0 truncate">
@@ -986,11 +1070,11 @@ export function LiveScopeView({
               <button
                 type="button"
                 onClick={onClearActiveQuestStep}
-                aria-label="Clear active quest"
+                aria-label={t('live.clearActiveQuest')}
                 className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-700"
               >
                 <X className="h-3 w-3" aria-hidden="true" />
-                Clear
+                {t('common.clear')}
               </button>
             </div>
           )}
@@ -998,19 +1082,19 @@ export function LiveScopeView({
           {/* Recording Pill */}
           {isRecording && (
             <div
-              className={`absolute right-3 z-20 inline-flex items-center gap-2 rounded-full border border-rose-400/50 bg-rose-600/90 px-3 py-1 text-xs font-bold tabular-nums text-white shadow-lg ${
+              className={`absolute end-3 z-20 inline-flex items-center gap-2 rounded-full border border-rose-400/50 bg-rose-600/90 px-3 py-1 text-xs font-bold tabular-nums text-white shadow-lg ${
                 activeQuestStep ? 'top-14' : 'top-3'
               }`}
             >
               <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-white" />
-              REC {formatDurationMMSS(recordingElapsedMs)}
+              {t('live.recBadge', { duration: formatDurationMMSS(recordingElapsedMs) })}
             </div>
           )}
 
           {/* Set Center Instruction Pill */}
           {viewport.setCenterMode && status === 'ready' && (
             <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-amber-300/60 bg-slate-950/85 px-3.5 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-sm">
-              Click anywhere on the specimen to set center
+              {t('live.setCenterHint')}
             </div>
           )}
 
@@ -1114,15 +1198,13 @@ export function LiveScopeView({
 
           {/* Camera Status Overlays */}
           {status !== 'ready' && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center p-6 text-center">
+            <div className="absolute inset-0 z-10 flex items-center justify-center p-6 text-center" dir={locale === 'ar' || locale === 'ur' ? 'rtl' : 'ltr'}>
               <div className="max-w-md rounded-2xl border border-slate-700/80 bg-slate-900/90 p-6 text-slate-100 shadow-xl backdrop-blur-sm">
                 {status === 'initializing' && (
                   <>
                     <Loader2 className="mx-auto h-9 w-9 animate-spin text-teal-400" aria-hidden="true" />
-                    <h2 className="mt-3 text-base font-bold">Connecting Microscope...</h2>
-                    <p className="mt-1 text-xs text-slate-300">
-                      Looking for your USB microscope or webcam feed.
-                    </p>
+                    <h2 className="mt-3 text-base font-bold">{t('live.connectingTitle')}</h2>
+                    <p className="mt-1 text-xs text-slate-300">{t('live.connectingBody')}</p>
                   </>
                 )}
 
@@ -1131,10 +1213,9 @@ export function LiveScopeView({
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-800 text-teal-300">
                       <Microscope className="h-6 w-6" aria-hidden="true" />
                     </div>
-                    <h2 className="mt-3 text-base font-bold">No Camera Detected</h2>
+                    <h2 className="mt-3 text-base font-bold">{t('live.noCameraTitle')}</h2>
                     <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                      Plug in your USB microscope or webcam, wait a second, and click Refresh.
-                      You can still browse your Field Notebook and Science Quests offline!
+                      {t('live.noCameraBody')}
                     </p>
                     <button
                       type="button"
@@ -1142,7 +1223,7 @@ export function LiveScopeView({
                       className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-lab-teal px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-600"
                     >
                       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      Refresh Cameras
+                      {t('live.refreshCamerasButton')}
                     </button>
                   </>
                 )}
@@ -1152,15 +1233,15 @@ export function LiveScopeView({
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/20 text-amber-300">
                       <ShieldAlert className="h-6 w-6" aria-hidden="true" />
                     </div>
-                    <h2 className="mt-3 text-base font-bold">Camera Permission Needed</h2>
-                    <div className="mt-2 space-y-1.5 rounded-xl bg-slate-800/80 p-3 text-left text-[11px] leading-relaxed text-slate-200">
+                    <h2 className="mt-3 text-base font-bold">{t('live.permissionTitle')}</h2>
+                    <div className="mt-2 space-y-1.5 rounded-xl bg-slate-800/80 p-3 text-start text-[11px] leading-relaxed text-slate-200">
                       <p>
-                        <strong className="text-white">macOS:</strong> Open System Settings →
-                        Privacy &amp; Security → Camera and enable Max-Scope.
+                        <strong className="text-white">{t('live.permissionMacLabel')}</strong>{' '}
+                        {t('live.permissionMacBody')}
                       </p>
                       <p>
-                        <strong className="text-white">Windows:</strong> Open Settings → Privacy
-                        &amp; security → Camera and allow desktop apps to access your camera.
+                        <strong className="text-white">{t('live.permissionWinLabel')}</strong>{' '}
+                        {t('live.permissionWinBody')}
                       </p>
                     </div>
                     <button
@@ -1169,7 +1250,7 @@ export function LiveScopeView({
                       className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-lab-teal px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-600"
                     >
                       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      Try Again
+                      {t('common.retry')}
                     </button>
                   </>
                 )}
@@ -1180,11 +1261,12 @@ export function LiveScopeView({
                       <AlertCircle className="h-6 w-6" aria-hidden="true" />
                     </div>
                     <h2 className="mt-3 text-base font-bold">
-                      {status === 'in-use' ? 'Camera Is In Use' : 'Camera Error'}
+                      {status === 'in-use'
+                        ? t('live.cameraInUseTitle')
+                        : t('live.cameraErrorTitle')}
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                      {errorMessage ??
-                        'Close other video apps using this camera and click Refresh.'}
+                      {errorMessage ?? t('live.cameraErrorFallback')}
                     </p>
                     <button
                       type="button"
@@ -1192,7 +1274,7 @@ export function LiveScopeView({
                       className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-lab-teal px-4 py-2 text-xs font-semibold text-white transition hover:bg-teal-600"
                     >
                       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      Refresh Cameras
+                      {t('live.refreshCamerasButton')}
                     </button>
                   </>
                 )}
@@ -1217,7 +1299,7 @@ export function LiveScopeView({
                 ) : (
                   <Camera className="h-4 w-4 text-slate-700" aria-hidden="true" />
                 )}
-                Take Photo
+                {t('live.takePhoto')}
               </button>
 
               <button
@@ -1240,10 +1322,10 @@ export function LiveScopeView({
                   <Video className="h-4 w-4 text-rose-500" aria-hidden="true" />
                 )}
                 {savingVideo
-                  ? 'Saving...'
+                  ? t('common.saving')
                   : isRecording
-                    ? 'Stop Recording'
-                    : 'Record Video'}
+                    ? t('live.stopRecording')
+                    : t('live.recordVideo')}
               </button>
             </div>
 
@@ -1258,7 +1340,11 @@ export function LiveScopeView({
               ) : (
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
               )}
-              {askingAI ? 'Analyzing Specimen...' : preparingAI ? 'Capturing...' : 'Ask AI'}
+              {askingAI
+                ? t('live.analyzingSpecimen')
+                : preparingAI
+                  ? t('live.capturing')
+                  : t('live.askAI')}
             </button>
 
             {captureFeedback && (
@@ -1287,7 +1373,7 @@ export function LiveScopeView({
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                AI Discovery
+                {t('live.aiDiscoveryTab')}
               </button>
               <button
                 type="button"
@@ -1299,7 +1385,7 @@ export function LiveScopeView({
                 }`}
               >
                 <Images className="h-3.5 w-3.5" aria-hidden="true" />
-                Recent Media
+                {t('live.recentMediaTab')}
                 <span className="rounded-full bg-slate-200/80 px-1.5 text-[10px] font-bold text-slate-700">
                   {specimens.length}
                 </span>
@@ -1329,10 +1415,11 @@ export function LiveScopeView({
                     <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-50 text-lab-teal">
                       <Sparkles className="h-5 w-5" aria-hidden="true" />
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900">Ready to Explore</h3>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {t('live.readyToExploreTitle')}
+                    </h3>
                     <p className="mt-1 max-w-[220px] text-xs leading-relaxed text-slate-500">
-                      Focus your specimen, zoom in if you like, and click{' '}
-                      <strong className="text-slate-700">Ask AI</strong> to discover what it is!
+                      {t('live.readyToExploreBody')}
                     </p>
                   </div>
                 ))}
@@ -1342,9 +1429,9 @@ export function LiveScopeView({
                   <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5">
                     {(
                       [
-                        { id: 'all', label: 'All' },
-                        { id: 'photo', label: 'Photos' },
-                        { id: 'video', label: 'Videos' }
+                        { id: 'all', labelKey: 'common.all' },
+                        { id: 'photo', labelKey: 'common.photos' },
+                        { id: 'video', labelKey: 'common.videos' }
                       ] as const
                     ).map((option) => (
                       <button
@@ -1357,7 +1444,7 @@ export function LiveScopeView({
                             : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
-                        {option.label}
+                        {t(option.labelKey)}
                       </button>
                     ))}
                   </div>
@@ -1365,19 +1452,23 @@ export function LiveScopeView({
                   {filteredRecentMedia.length === 0 ? (
                     <div className="py-8 text-center text-xs text-slate-500">
                       <Film className="mx-auto mb-2 h-6 w-6 text-slate-300" aria-hidden="true" />
-                      No {mediaFilter === 'all' ? 'captures' : `${mediaFilter}s`} yet.
+                      {mediaFilter === 'photo'
+                        ? t('live.noPhotosYet')
+                        : mediaFilter === 'video'
+                          ? t('live.noVideosYet')
+                          : t('live.noCapturesYet')}
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
                       {filteredRecentMedia.map((specimen) => {
                         const thumbFile = specimen.thumbnailFileName ?? specimen.fileName;
-                        const label = getSpecimenDisplayTitle(specimen);
+                        const label = getSpecimenDisplayTitle(specimen, locale, t);
                         return (
                           <button
                             key={specimen.id}
                             type="button"
                             onClick={() => onOpenSpecimenInNotebook(specimen.id)}
-                            className="group overflow-hidden rounded-lg border border-lab-border bg-slate-50 text-left transition hover:border-lab-indigo hover:shadow-sm"
+                            className="group overflow-hidden rounded-lg border border-lab-border bg-slate-50 text-start transition hover:border-lab-indigo hover:shadow-sm"
                           >
                             <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
                               <img
@@ -1387,15 +1478,15 @@ export function LiveScopeView({
                                 className="h-full w-full object-cover transition-transform group-hover:scale-105"
                               />
                               {specimen.type === 'video' && (
-                                <span className="absolute bottom-1 right-1 inline-flex items-center gap-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                <span className="absolute bottom-1 end-1 inline-flex items-center gap-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                                   <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
                                   {specimen.durationMs
                                     ? formatDurationMMSS(specimen.durationMs)
-                                    : 'Video'}
+                                    : t('common.video')}
                                 </span>
                               )}
                               {specimen.aiAnalysis && !specimen.aiAnalysis.revealed && (
-                                <span className="absolute left-1 top-1 rounded bg-lab-amber px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
+                                <span className="absolute start-1 top-1 rounded bg-lab-amber px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
                                   ?
                                 </span>
                               )}

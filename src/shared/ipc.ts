@@ -7,6 +7,7 @@ import type {
   Quest,
   QuestWithProgress,
   Specimen,
+  SupportedLocale,
   WorkspaceInfo
 } from './types';
 import type {
@@ -62,6 +63,7 @@ export const IPC_CHANNELS = {
 
 export interface SettingsUpdateInput {
   ageLevel?: AgeLevel;
+  language?: SupportedLocale;
   activeProvider?: BYOKProviderKind;
   models?: Partial<Record<BYOKProviderKind, string>>;
 }
@@ -87,6 +89,7 @@ export interface IdentifySpecimenIpcInput {
   imageBase64: string;
   mimeType: string;
   ageLevel?: AgeLevel;
+  locale?: SupportedLocale;
   userGuess?: string;
   revealImmediately?: boolean;
 }
@@ -95,6 +98,7 @@ export interface FollowUpChatIpcInput {
   specimenId: string;
   question: string;
   ageLevel?: AgeLevel;
+  locale?: SupportedLocale;
   imageBase64?: string;
   mimeType?: string;
 }
@@ -106,6 +110,7 @@ export interface VerifyQuestStepIpcInput {
   questId: string;
   stepId: string;
   ageLevel?: AgeLevel;
+  locale?: SupportedLocale;
 }
 
 export interface VerifyQuestStepIpcResult {

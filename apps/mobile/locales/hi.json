@@ -1,0 +1,6 @@
+{
+  "NSCameraUsageDescription": "Max-Scope कैमरे का उपयोग करता है ताकि आप नमूने देख सकें और अपनी फ़ील्ड नोटबुक में फ़ोटो या वीडियो सहेज सकें।",
+  "NSPhotoLibraryUsageDescription": "Max-Scope आपकी फ़ोटो लाइब्रेरी तक पहुँचता है ताकि आप नमूनों की तस्वीरें आयात कर सकें और कैप्चर सहेज सकें।",
+  "NSPhotoLibraryAddUsageDescription": "निर्यात करते समय Max-Scope कैप्चर की गई नमूना फ़ोटो और वीडियो आपकी फ़ोटो लाइब्रेरी में सहेजता है।",
+  "NSMicrophoneUsageDescription": "ध्वनि के साथ नमूने का वीडियो रिकॉर्ड करते समय Max-Scope माइक्रोफ़ोन का उपयोग करता है।"
+}

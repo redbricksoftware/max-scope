@@ -9,12 +9,18 @@ import type {
 } from '../providers/ai';
 import type { AIModelOption } from '../types';
 import { getJson, postJson, runConnectionCheck, type RequestContext } from './errors';
-import { parseIdentifyResponse, parseQuestVerifyResponse } from './parser';
+import {
+  parseIdentifyResponse,
+  parseQuestVerifyResponse,
+  sanitizeFollowUpReply
+} from './parser';
 import {
   buildFollowUpSystemPrompt,
+  buildFollowUpUserPrompt,
   buildIdentifyUserPrompt,
   buildQuestVerifyPrompt,
-  buildSystemPrompt
+  buildSystemPrompt,
+  sanitizeChatHistory
 } from './prompts';
 
 const ANTHROPIC_ENDPOINT = 'https://api.anthropic.com/v1/messages';
@@ -126,7 +132,7 @@ export class AnthropicAIProvider implements AIProvider {
 
   async identifySpecimen(req: IdentifyRequest): Promise<IdentifyResponse> {
     const text = await this.sendMessage(
-      buildSystemPrompt(req.ageLevel),
+      buildSystemPrompt(req.ageLevel, req.locale),
       [
         {
           role: 'user',
@@ -154,11 +160,12 @@ export class AnthropicAIProvider implements AIProvider {
 
   async followUpChat(req: FollowUpRequest): Promise<FollowUpResponse> {
     const messages: Array<{ role: 'user' | 'assistant'; content: string | AnthropicContentBlock[] }> =
-      req.history.map((msg) => ({
+      sanitizeChatHistory(req.history).map((msg) => ({
         role: msg.role,
         content: msg.content
       }));
 
+    const userPrompt = buildFollowUpUserPrompt(req.question);
     if (req.imageBase64 && req.mimeType) {
       messages.push({
         role: 'user',
@@ -171,25 +178,25 @@ export class AnthropicAIProvider implements AIProvider {
               data: req.imageBase64
             }
           },
-          { type: 'text', text: req.question }
+          { type: 'text', text: userPrompt }
         ]
       });
     } else {
-      messages.push({ role: 'user', content: req.question });
+      messages.push({ role: 'user', content: userPrompt });
     }
 
     const reply = await this.sendMessage(
-      buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary),
+      buildFollowUpSystemPrompt(req.ageLevel, req.specimenTitle, req.analysisSummary, req.locale),
       normalizeMessages(messages),
       768
     );
 
-    return { reply };
+    return { reply: sanitizeFollowUpReply(reply) };
   }
 
   async verifyQuestStep(req: QuestVerifyRequest): Promise<QuestVerifyResponse> {
     const text = await this.sendMessage(
-      buildSystemPrompt(req.ageLevel),
+      buildSystemPrompt(req.ageLevel, req.locale),
       [
         {
           role: 'user',

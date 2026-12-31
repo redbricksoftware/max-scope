@@ -487,6 +487,99 @@ describe('registerIpcHandlers', () => {
     expect(revealedBody).toContain('Overlapping orange butterfly scales.');
   });
 
+  it('updates language without PIN and forwards locale to AI identify, follow-up, and quest verification', async () => {
+    await configStore.setApiKey('openai', 'sk-openai-key-1234');
+    await configStore.setActiveProvider('openai');
+    await configStore.setPin('1234');
+    setup();
+
+    // Updating language is NOT PIN-gated.
+    const updatedSettings = await ipcMain.invoke<{ language: string }>(
+      IPC_CHANNELS.SETTINGS_UPDATE,
+      { language: 'es' }
+    );
+    expect(updatedSettings.language).toBe('es');
+
+    const saved = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3]),
+      width: 640,
+      height: 480
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Cristal de sal',
+                  identification: 'Cloruro de sodio',
+                  confidence: 'high',
+                  summary: 'Pequeños cubos brillantes.',
+                  coolFacts: ['Forma cubos.'],
+                  lookCloser: ['Mira las aristas.']
+                })
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const identified = await ipcMain.invoke<Specimen>(IPC_CHANNELS.AI_IDENTIFY_SPECIMEN, {
+      specimenId: saved.id,
+      imageBase64: 'AQID',
+      mimeType: 'image/jpeg'
+    });
+    expect(identified.aiAnalysis?.language).toBe('es');
+    expect(String((fetchMock.mock.calls[0][1] as RequestInit).body)).toContain('Spanish');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Porque forma cristales cúbicos.' } }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    await ipcMain.invoke(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, {
+      specimenId: saved.id,
+      question: '¿Por qué brilla?'
+    });
+    expect(String((fetchMock.mock.calls[1][1] as RequestInit).body)).toContain('Spanish');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  matches: true,
+                  feedback: '¡Muy bien!',
+                  confidence: 'high'
+                })
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    await ipcMain.invoke(IPC_CHANNELS.AI_VERIFY_QUEST_STEP, {
+      specimenId: saved.id,
+      imageBase64: 'AQID',
+      mimeType: 'image/jpeg',
+      questId: 'kitchen-lab',
+      stepId: 'kitchen-crystals'
+    });
+    const verifyBody = String((fetchMock.mock.calls[2][1] as RequestInit).body);
+    expect(verifyBody).toContain('Spanish');
+    expect(verifyBody).toContain('Laboratorio de cocina');
+  });
+
   it('handles AI_LIST_MODELS with PIN gate, fallback when unconfigured, live results, and error fallback', async () => {
     setup();
 
@@ -545,5 +638,136 @@ describe('registerIpcHandlers', () => {
     expect(errResult.models.length).toBeGreaterThan(0);
     expect(errResult.error).toBeDefined();
     expect(errResult.error).not.toContain('sk-ant-live-key');
+  });
+
+  it('validates malformed IPC payloads, empty follow-up questions, and handles canceled folder dialog', async () => {
+    setup();
+
+    await expect(ipcMain.invoke(IPC_CHANNELS.SETTINGS_SAVE_API_KEY, null)).rejects.toThrow(
+      'Invalid payload'
+    );
+    await expect(ipcMain.invoke(IPC_CHANNELS.MEDIA_GET_SPECIMEN, '   ')).rejects.toThrow(
+      'Specimen ID is required'
+    );
+    await expect(
+      ipcMain.invoke(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, {
+        specimenId: 'spec-1',
+        question: '   '
+      })
+    ).rejects.toThrow('cannot be empty');
+
+    await expect(
+      ipcMain.invoke(IPC_CHANNELS.AI_IDENTIFY_SPECIMEN, {
+        specimenId: 'missing-id',
+        imageBase64: 'YWJj',
+        mimeType: 'image/jpeg'
+      })
+    ).rejects.toThrow('Specimen not found');
+
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await ipcMain.invoke(IPC_CHANNELS.WORKSPACE_CHOOSE_FOLDER)).toBeNull();
+  });
+
+  it('handles specimen deletion during in-flight identifySpecimen and followUpChat', async () => {
+    await configStore.setActiveProvider('openai');
+    await configStore.setApiKey('openai', 'sk-test-openai-race');
+    setup();
+
+    const saved = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3]),
+      width: 640,
+      height: 480
+    });
+
+    fetchMock.mockImplementationOnce(async () => {
+      await storage.deleteSpecimen(saved.id);
+      return makeOpenAIJsonResponse({
+        title: 'Deleted',
+        identification: 'Gone',
+        confidence: 'high',
+        summary: 'Too late.',
+        coolFacts: [],
+        lookCloser: []
+      });
+    });
+
+    await expect(
+      ipcMain.invoke(IPC_CHANNELS.AI_IDENTIFY_SPECIMEN, {
+        specimenId: saved.id,
+        imageBase64: 'YWJj',
+        mimeType: 'image/jpeg'
+      })
+    ).rejects.toThrow(/deleted before analysis finished/i);
+
+    const saved2 = await storage.savePhoto({
+      imageBytes: new Uint8Array([4, 5, 6]),
+      width: 640,
+      height: 480
+    });
+
+    fetchMock.mockImplementationOnce(async () => {
+      await storage.deleteSpecimen(saved2.id);
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: 'Reply' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    await expect(
+      ipcMain.invoke(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, {
+        specimenId: saved2.id,
+        question: 'Still there?'
+      })
+    ).rejects.toThrow(/deleted before reply finished/i);
+  });
+
+  it('preserves concurrent followUpChat messages and handles AI_TEST_CONNECTION errors cleanly', async () => {
+    await configStore.setActiveProvider('openai');
+    await configStore.setApiKey('openai', 'sk-test-openai-concurrent');
+    setup();
+
+    const saved = await storage.savePhoto({
+      imageBytes: new Uint8Array([1, 2, 3]),
+      width: 640,
+      height: 480
+    });
+
+    fetchMock.mockImplementationOnce(async () => {
+      await storage.updateSpecimen(saved.id, {
+        chatHistory: [
+          { id: 'pre-1', role: 'user', content: 'Earlier Q', createdAt: new Date().toISOString() }
+        ]
+      });
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: 'Fresh reply' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const updated = await ipcMain.invoke<Specimen>(IPC_CHANNELS.AI_FOLLOW_UP_CHAT, {
+      specimenId: saved.id,
+      question: 'New Q'
+    });
+    expect(updated.chatHistory.map((m) => m.content)).toEqual(['Earlier Q', 'New Q', 'Fresh reply']);
+
+    // Test connection failure with missing key returns { ok: false, error }
+    await configStore.clearApiKey('openai');
+    const connFail = await ipcMain.invoke<{ ok: boolean; error?: string }>(
+      IPC_CHANNELS.AI_TEST_CONNECTION,
+      { provider: 'openai' }
+    );
+    expect(connFail.ok).toBe(false);
+    expect(connFail.error).toBeDefined();
+
+    // Empty live model list falls back gracefully
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ data: [] }), { status: 200 })
+    );
+    const emptyLive = await ipcMain.invoke<{ source: string; models: unknown[] }>(
+      IPC_CHANNELS.AI_LIST_MODELS,
+      { provider: 'anthropic', apiKey: 'sk-ant-empty-list' }
+    );
+    expect(emptyLive.source).toBe('fallback');
+    expect(emptyLive.models.length).toBeGreaterThan(0);
   });
 });

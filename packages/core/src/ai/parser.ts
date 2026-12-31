@@ -8,6 +8,67 @@ const DEFAULT_COOL_FACTS = [
 const DEFAULT_LOOK_CLOSER = [
   'Try adjusting the focus ring slowly or changing the light angle to spot finer details.'
 ];
+const SAFE_SPOILER_SCRUBBED_FEEDBACK =
+  "Great try! Look even closer at the shapes, colors, and textures — click Reveal Answer whenever you're ready to see what it is!";
+
+const MAX_TITLE_LENGTH = 100;
+const MAX_IDENTIFICATION_LENGTH = 200;
+const MAX_SUMMARY_LENGTH = 1200;
+const MAX_FEEDBACK_LENGTH = 500;
+const MAX_LIST_ITEM_LENGTH = 300;
+const MAX_LIST_ITEMS = 5;
+const MAX_FOLLOW_UP_REPLY_LENGTH = 4000;
+
+const UNTRUSTED_TAG_PATTERN = /<\/?untrusted_[a-z_]*>/gi;
+const GENERIC_TITLES = new Set(['microscope discovery', 'unparsed discovery']);
+
+function stripUntrustedTags(text: string): string {
+  return text.replace(UNTRUSTED_TAG_PATTERN, '').trim();
+}
+
+function clampText(text: string, maxLength: number): string {
+  const cleaned = stripUntrustedTags(text);
+  if (cleaned.length <= maxLength) {
+    return cleaned;
+  }
+  return cleaned.slice(0, maxLength).trimEnd();
+}
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractSpoilerCandidates(title: string, identification: string): string[] {
+  const rawCandidates = [title, identification];
+  const parenMatch = identification.match(/^([^()]+)\(([^()]+)\)/);
+  if (parenMatch) {
+    rawCandidates.push(parenMatch[1], parenMatch[2]);
+  }
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of rawCandidates) {
+    const normalized = raw.trim().replace(/\s+/g, ' ');
+    const lower = normalized.toLowerCase();
+    if (lower.length < 4 || GENERIC_TITLES.has(lower) || seen.has(lower)) {
+      continue;
+    }
+    seen.add(lower);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function containsSpoilerLeak(feedback: string, title: string, identification: string): boolean {
+  const candidates = extractSpoilerCandidates(title, identification);
+  for (const candidate of candidates) {
+    const pattern = new RegExp(`\\b${escapeRegExp(candidate)}\\b`, 'i');
+    if (pattern.test(feedback)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function stripCodeFences(rawText: string): string {
   const trimmed = rawText.trim();
@@ -54,18 +115,19 @@ function tryParseJsonObject(rawText: string): Record<string, unknown> | null {
   return null;
 }
 
-function asNonEmptyString(value: unknown): string | undefined {
+function asNonEmptyString(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  const cleaned = clampText(value, maxLength);
+  return cleaned.length > 0 ? cleaned : undefined;
 }
 
 function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .filter((item): item is string => typeof item === 'string')
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
+    .map((item) => clampText(item, MAX_LIST_ITEM_LENGTH))
+    .filter((item) => item.length > 0)
+    .slice(0, MAX_LIST_ITEMS);
 }
 
 function asConfidence(value: unknown, fallback: AIConfidence): AIConfidence {
@@ -78,11 +140,18 @@ function asConfidence(value: unknown, fallback: AIConfidence): AIConfidence {
   return fallback;
 }
 
+/**
+ * Strips any accidentally echoed `<untrusted_*>` wrapper tags and caps reply length.
+ */
+export function sanitizeFollowUpReply(rawReply: string): string {
+  return clampText(rawReply, MAX_FOLLOW_UP_REPLY_LENGTH);
+}
+
 export function parseIdentifyResponse(rawText: string, hasGuess: boolean): IdentifyResponse {
   const parsed = tryParseJsonObject(rawText);
 
   if (!parsed) {
-    const cleanedText = stripCodeFences(rawText);
+    const cleanedText = clampText(stripCodeFences(rawText), MAX_SUMMARY_LENGTH);
     const fallback: IdentifyResponse = {
       title: DEFAULT_TITLE,
       identification: 'Unparsed Discovery',
@@ -100,11 +169,13 @@ export function parseIdentifyResponse(rawText: string, hasGuess: boolean): Ident
     return fallback;
   }
 
-  const title = asNonEmptyString(parsed.title) ?? DEFAULT_TITLE;
-  const identification = asNonEmptyString(parsed.identification) ?? title;
+  const title = asNonEmptyString(parsed.title, MAX_TITLE_LENGTH) ?? DEFAULT_TITLE;
+  const identification =
+    asNonEmptyString(parsed.identification, MAX_IDENTIFICATION_LENGTH) ?? title;
   const confidence = asConfidence(parsed.confidence, 'medium');
   const summary =
-    asNonEmptyString(parsed.summary) ?? 'Here is a closer look at your microscope specimen.';
+    asNonEmptyString(parsed.summary, MAX_SUMMARY_LENGTH) ??
+    'Here is a closer look at your microscope specimen.';
   const coolFacts = asStringArray(parsed.coolFacts);
   const lookCloser = asStringArray(parsed.lookCloser);
 
@@ -118,12 +189,16 @@ export function parseIdentifyResponse(rawText: string, hasGuess: boolean): Ident
   };
 
   if (hasGuess) {
-    const guessFeedback = asNonEmptyString(parsed.guessFeedback);
-    if (guessFeedback) {
-      response.guessFeedback = guessFeedback;
-    }
     if (typeof parsed.guessCorrect === 'boolean') {
       response.guessCorrect = parsed.guessCorrect;
+    }
+    const guessFeedback = asNonEmptyString(parsed.guessFeedback, MAX_FEEDBACK_LENGTH);
+    if (guessFeedback) {
+      response.guessFeedback =
+        response.guessCorrect === false &&
+        containsSpoilerLeak(guessFeedback, title, identification)
+          ? SAFE_SPOILER_SCRUBBED_FEEDBACK
+          : guessFeedback;
     }
   }
 
@@ -134,7 +209,7 @@ export function parseQuestVerifyResponse(rawText: string): QuestVerifyResponse {
   const parsed = tryParseJsonObject(rawText);
 
   if (!parsed) {
-    const cleanedText = stripCodeFences(rawText);
+    const cleanedText = clampText(stripCodeFences(rawText), MAX_FEEDBACK_LENGTH);
     return {
       matches: false,
       feedback:
@@ -146,7 +221,7 @@ export function parseQuestVerifyResponse(rawText: string): QuestVerifyResponse {
 
   const matches = parsed.matches === true;
   const feedback =
-    asNonEmptyString(parsed.feedback) ??
+    asNonEmptyString(parsed.feedback, MAX_FEEDBACK_LENGTH) ??
     (matches
       ? 'Great job! Your photo matches this quest step.'
       : 'Keep exploring! Try centering the specimen and adjusting the focus.');

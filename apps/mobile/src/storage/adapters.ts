@@ -147,15 +147,15 @@ export function generateUuid(): string {
  * Creates a FileSystemAdapter backed by `expo-file-system`, loaded lazily on first use.
  */
 export function createExpoFileSystemAdapter(
-  loadModule?: () => Promise<typeof import('expo-file-system')>
+  loadModule?: () => Promise<typeof import('expo-file-system/legacy')>
 ): FileSystemAdapter {
-  let modulePromise: Promise<typeof import('expo-file-system')> | null = null;
+  let modulePromise: Promise<typeof import('expo-file-system/legacy')> | null = null;
   const load = () => {
     if (loadModule) {
       return loadModule();
     }
     if (!modulePromise) {
-      modulePromise = import('expo-file-system').catch((err) => {
+      modulePromise = import('expo-file-system/legacy').catch((err) => {
         modulePromise = null;
         throw err;
       });

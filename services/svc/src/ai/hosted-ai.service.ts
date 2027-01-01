@@ -5,7 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { generateText, type CoreMessage } from 'ai';
+import { generateText, type ModelMessage } from 'ai';
 import type { Repository } from 'typeorm';
 import {
   HostedAiTierENUM,
@@ -47,7 +47,7 @@ export interface AiExecutionResult {
 
 export type AiTextExecutor = (
   candidate: ModelCandidate,
-  params: { system: string; messages: CoreMessage[] },
+  params: { system: string; messages: ModelMessage[] },
 ) => Promise<AiExecutionResult>;
 
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -115,7 +115,7 @@ export class HostedAiService {
             {
               type: 'image',
               image: Buffer.from(req.imageBase64!, 'base64'),
-              mimeType: req.mimeType ?? 'image/jpeg',
+              mediaType: req.mimeType ?? 'image/jpeg',
             },
           ],
         },
@@ -169,7 +169,7 @@ export class HostedAiService {
     const credits = getCreditsForTier(tier);
     await this.assertQuotas(orgId, explorerProfileId, credits);
 
-    const messages: CoreMessage[] = req.history.slice(-10).map((m) => ({
+    const messages: ModelMessage[] = req.history.slice(-10).map((m) => ({
       role: m.role,
       content: m.content,
     }));
@@ -224,7 +224,7 @@ export class HostedAiService {
             {
               type: 'image',
               image: Buffer.from(req.imageBase64!, 'base64'),
-              mimeType: req.mimeType ?? 'image/jpeg',
+              mediaType: req.mimeType ?? 'image/jpeg',
             },
           ],
         },
@@ -366,7 +366,7 @@ export class HostedAiService {
 
   private async executeWithFailover(
     tier: HostedAiTierENUM,
-    params: { system: string; messages: CoreMessage[] },
+    params: { system: string; messages: ModelMessage[] },
   ): Promise<{ result: AiExecutionResult; candidate: ModelCandidate; latencyMs: number }> {
     const candidates = this.modelFactory.resolveCandidates(tier);
     if (candidates.length === 0 && !this.executorOverride) {
@@ -401,8 +401,8 @@ export class HostedAiService {
               });
               return {
                 text: out.text,
-                inputTokens: out.usage?.promptTokens ?? 0,
-                outputTokens: out.usage?.completionTokens ?? 0,
+                inputTokens: out.usage?.inputTokens ?? 0,
+                outputTokens: out.usage?.outputTokens ?? 0,
               };
             })();
         return { result, candidate, latencyMs: Date.now() - start };

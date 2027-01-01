@@ -2,13 +2,13 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { Injectable } from '@nestjs/common';
-import type { LanguageModelV1 } from 'ai';
+import type { LanguageModel } from 'ai';
 import { HostedAiTierENUM, type HostedAiModelTierDTO } from '@max-scope/shared-dto';
 
 export interface ModelCandidate {
   provider: 'gemini' | 'anthropic' | 'openai';
   modelId: string;
-  model: LanguageModelV1;
+  model: LanguageModel;
 }
 
 export const HOSTED_AI_TIERS: readonly HostedAiModelTierDTO[] = [

@@ -16,7 +16,7 @@ export const QuestStepSchema = z.object({
   magnificationTip: z.string().trim().max(300).optional(),
   lightingTip: z.string().trim().max(300).optional(),
   discussionQuestion: z.string().trim().max(300).optional(),
-  referenceImageUrl: z.string().url().max(1000).optional(),
+  referenceImageUrl: z.url().max(1000).optional(),
   required: z.boolean().optional(),
 });
 
@@ -27,16 +27,16 @@ export const QuestSchema = z.object({
   badgeEmoji: z.string().trim().min(1).max(16).default('🔬'),
   badgeLabel: z.string().trim().min(1).max(80),
   builtIn: z.boolean().optional().default(false),
-  category: z.nativeEnum(QuestCategoryENUM).optional(),
-  difficulty: z.nativeEnum(QuestDifficultyENUM).optional(),
+  category: z.enum(QuestCategoryENUM).optional(),
+  difficulty: z.enum(QuestDifficultyENUM).optional(),
   estimatedMinutes: z.number().int().min(1).max(240).optional(),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   safetyNote: z.string().trim().max(400).optional(),
   author: z.string().trim().max(120).optional(),
-  source: z.nativeEnum(QuestSourceENUM).optional(),
+  source: z.enum(QuestSourceENUM).optional(),
   packId: z.string().trim().max(120).optional(),
   version: z.number().int().min(1).max(10_000).optional(),
-  updatedAt: z.string().datetime().optional(),
+  updatedAt: z.iso.datetime().optional(),
   steps: z.array(QuestStepSchema).min(1).max(30),
 });
 
@@ -46,7 +46,7 @@ export const QuestPackV1Schema = z.object({
   title: z.string().trim().min(1).max(140),
   description: z.string().trim().max(600).optional(),
   author: z.string().trim().max(120).optional(),
-  exportedAt: z.string().datetime().optional(),
+  exportedAt: z.iso.datetime().optional(),
   quests: z.array(QuestSchema).min(1).max(100),
 });
 

@@ -43,3 +43,32 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+  verify-services:
+    name: services typecheck, test, build & audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install, verify & audit shared-dto
+        working-directory: services/shared-dto
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+          npm audit
+
+      - name: Install, verify & audit svc
+        working-directory: services/svc
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+          npm audit

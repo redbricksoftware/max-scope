@@ -335,6 +335,7 @@ export function App() {
             <ScienceQuestsView
               quests={quests}
               specimens={specimens}
+              ageLevel={settings.ageLevel}
               onActivateQuestStep={handleActivateQuestStep}
               onQuestsChanged={handleQuestsChanged}
               onQuestUpdated={handleQuestUpdated}

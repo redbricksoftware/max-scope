@@ -10,8 +10,9 @@ import type {
   SpecimenPatch,
   StorageProvider
 } from '@shared/providers/storage';
+import { toQuestWithProgress } from '@max-scope/core/quest-helpers';
 import { getSpecimenDisplayTitle } from '@max-scope/core/specimen-helpers';
-import { STARTER_QUESTS } from '@shared/starter-quests';
+import { BUILT_IN_QUEST_IDS, STARTER_QUESTS } from '@shared/starter-quests';
 import type {
   Quest,
   QuestStepProgress,
@@ -24,8 +25,6 @@ const DATA_FILE_NAME = 'max-scope-data.json';
 const CORRUPT_BACKUP_SUFFIX = '.corrupt.bak';
 const MEDIA_DIR_NAME = 'media';
 const DATA_VERSION = 1;
-
-const BUILT_IN_QUEST_IDS = new Set(STARTER_QUESTS.map((quest) => quest.id));
 
 interface PersistedWorkspaceData {
   version: typeof DATA_VERSION;
@@ -105,30 +104,6 @@ function sanitizeWorkspaceData(raw: Record<string, unknown>): PersistedWorkspace
     specimens,
     customQuests,
     questProgress
-  };
-}
-
-function toQuestWithProgress(
-  quest: Quest,
-  progressMap: Record<string, QuestStepProgress> | undefined
-): QuestWithProgress {
-  const progress: Record<string, QuestStepProgress> = {};
-  let completedStepCount = 0;
-  for (const step of quest.steps) {
-    const entry = progressMap?.[step.id];
-    if (entry) {
-      progress[step.id] = { ...entry };
-      if (entry.completed) {
-        completedStepCount += 1;
-      }
-    }
-  }
-  return {
-    ...quest,
-    steps: quest.steps.map((step) => ({ ...step })),
-    progress,
-    completedStepCount,
-    isComplete: quest.steps.length > 0 && completedStepCount === quest.steps.length
   };
 }
 
@@ -417,11 +392,24 @@ export class LocalStorageProvider implements StorageProvider {
       throw new Error(`Cannot modify built-in quest: ${requestedId}`);
     }
     const validSteps = input.steps
-      .map((step) => ({
-        id: step.id?.trim() || `step-${randomUUID()}`,
-        prompt: step.prompt.trim(),
-        hint: step.hint.trim()
-      }))
+      .map((step) => {
+        const sampleObjective = step.sampleObjective?.trim();
+        const magnificationTip = step.magnificationTip?.trim();
+        const lightingTip = step.lightingTip?.trim();
+        const discussionQuestion = step.discussionQuestion?.trim();
+        const referenceImageUrl = step.referenceImageUrl?.trim();
+        return {
+          id: step.id?.trim() || `step-${randomUUID()}`,
+          prompt: step.prompt.trim(),
+          hint: step.hint.trim(),
+          ...(sampleObjective ? { sampleObjective } : {}),
+          ...(magnificationTip ? { magnificationTip } : {}),
+          ...(lightingTip ? { lightingTip } : {}),
+          ...(discussionQuestion ? { discussionQuestion } : {}),
+          ...(referenceImageUrl ? { referenceImageUrl } : {}),
+          ...(step.required !== undefined ? { required: step.required } : {})
+        };
+      })
       .filter((step) => step.prompt.length > 0);
     if (validSteps.length === 0) {
       throw new Error('Quest must include at least one step.');
@@ -430,6 +418,9 @@ export class LocalStorageProvider implements StorageProvider {
     return this.runExclusive(async () => {
       const workspaceDir = this.workspaceDir;
       const data = await this.readData(workspaceDir);
+      const safetyNote = input.safetyNote?.trim();
+      const author = input.author?.trim();
+      const packId = input.packId?.trim();
       const quest: Quest = {
         id: requestedId || `custom-${randomUUID()}`,
         title,
@@ -437,7 +428,16 @@ export class LocalStorageProvider implements StorageProvider {
         badgeEmoji: input.badgeEmoji.trim() || '🔬',
         badgeLabel: input.badgeLabel.trim() || title,
         builtIn: false,
-        steps: validSteps
+        steps: validSteps,
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.difficulty !== undefined ? { difficulty: input.difficulty } : {}),
+        ...(input.estimatedMinutes !== undefined ? { estimatedMinutes: input.estimatedMinutes } : {}),
+        ...(input.tags !== undefined ? { tags: [...input.tags] } : {}),
+        ...(safetyNote ? { safetyNote } : {}),
+        ...(author ? { author } : {}),
+        ...(input.source !== undefined ? { source: input.source } : {}),
+        ...(packId ? { packId } : {}),
+        ...(input.version !== undefined ? { version: input.version } : {})
       };
 
       const existingIndex = data.customQuests.findIndex((item) => item.id === quest.id);

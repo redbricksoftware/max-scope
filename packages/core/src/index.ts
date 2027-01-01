@@ -3,6 +3,7 @@ export * from './i18n';
 export * from './types';
 export * from './model-catalog';
 export * from './starter-quests';
+export * from './quest-helpers';
 export * from './specimen-helpers';
 export * from './providers/ai';
 export * from './providers/storage';

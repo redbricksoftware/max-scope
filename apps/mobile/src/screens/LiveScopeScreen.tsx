@@ -26,7 +26,9 @@ import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import {
+  STARTER_QUESTS,
   createAIProvider,
+  findQuestStepSampleObjective,
   type ActiveQuestStepRef,
   type AppSettingsView,
   type CameraViewportState,
@@ -953,11 +955,17 @@ export const LiveScopeScreen = forwardRef<LiveScopeScreenHandle, LiveScopeScreen
           settings.models[settings.activeProvider]
         );
         const { base64, mimeType } = await resolveSpecimenBase64(targetSpecimen);
+        const sampleObjective = findQuestStepSampleObjective(
+          STARTER_QUESTS,
+          activeQuestStep.questId,
+          activeQuestStep.stepId
+        );
         const result = await provider.verifyQuestStep({
           imageBase64: base64,
           mimeType,
           questTitle: activeQuestStep.questTitle,
           stepPrompt: activeQuestStep.stepPrompt,
+          ...(sampleObjective ? { sampleObjective } : {}),
           ageLevel: settings.ageLevel,
           locale: settings.language
         });

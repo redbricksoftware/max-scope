@@ -492,6 +492,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
         mimeType,
         questTitle: localizedQuest.title,
         stepPrompt: localizedStep.prompt,
+        ...(step.sampleObjective ? { sampleObjective: step.sampleObjective } : {}),
         ageLevel: payload.ageLevel ?? settings.ageLevel,
         locale
       });

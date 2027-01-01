@@ -133,7 +133,7 @@ describe('Renderer i18n and RTL switching', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ترتیبات بند کریں' }));
     fireEvent.click(screen.getByRole('button', { name: 'سائنس مہمات' }));
     await waitFor(() => {
-      expect(screen.getByText('کچن لیب')).toBeInTheDocument();
+      expect(screen.getByText('باورچی خانہ لیب')).toBeInTheDocument();
     });
 
     // Switch back to English

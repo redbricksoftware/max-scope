@@ -633,4 +633,104 @@ describe('LocalStorageProvider', () => {
       expect(saved.fileName.endsWith(expectedExt)).toBe(true);
     }
   });
+
+  it('loads v1 max-scope-data.json seamlessly alongside 12 v2 starter quests and preserves progress', async () => {
+    await mkdir(workspaceA, { recursive: true });
+    const dataPath = join(workspaceA, 'max-scope-data.json');
+    const v1Payload = {
+      version: 1,
+      specimens: [],
+      customQuests: [
+        {
+          id: 'v1-custom',
+          title: 'Legacy Custom Quest',
+          description: 'Created before v2 schema',
+          badgeEmoji: '🧪',
+          badgeLabel: 'Legacy Scout',
+          builtIn: false,
+          steps: [{ id: 'legacy-s1', prompt: 'Check dust', hint: 'Use bright light' }]
+        }
+      ],
+      questProgress: {
+        'kitchen-lab': {
+          'kitchen-crystals': { completed: true, completedAt: '2026-12-20T12:00:00.000Z' }
+        }
+      }
+    };
+    await writeFile(dataPath, JSON.stringify(v1Payload), 'utf8');
+
+    const storage = new LocalStorageProvider(workspaceA);
+    const quests = await storage.listQuests();
+    expect(quests).toHaveLength(STARTER_QUESTS.length + 1);
+
+    const kitchen = quests.find((q) => q.id === 'kitchen-lab')!;
+    expect(kitchen.progress['kitchen-crystals'].completed).toBe(true);
+    expect(kitchen.completedStepCount).toBe(1);
+    expect(kitchen.isComplete).toBe(false);
+
+    const legacy = quests.find((q) => q.id === 'v1-custom')!;
+    expect(legacy.title).toBe('Legacy Custom Quest');
+    expect(legacy.isComplete).toBe(false);
+    expect(legacy.isMastered).toBe(false);
+  });
+
+  it('persists v2 quest metadata and evaluates bonus steps without blocking base completion', async () => {
+    const storage = new LocalStorageProvider(workspaceA);
+    const created = await storage.saveCustomQuest({
+      title: 'Optics Bonus Quest',
+      description: 'Includes optional bonus step',
+      badgeEmoji: '🌈',
+      badgeLabel: 'Optics Ace',
+      category: 'optics',
+      difficulty: '10-13',
+      estimatedMinutes: 15,
+      tags: ['light', 'bonus'],
+      safetyNote: 'Avoid staring into bright LEDs.',
+      author: 'Ms. Rivera',
+      source: 'local-custom',
+      packId: 'pack-1',
+      version: 2,
+      steps: [
+        {
+          prompt: 'Side-lit coin',
+          hint: 'Use grazing light',
+          sampleObjective: 'Coin edge texture',
+          magnificationTip: 'Low zoom',
+          lightingTip: 'Side flashlight',
+          discussionQuestion: 'Why do shadows appear?',
+          referenceImageUrl: 'https://example.com/coin.jpg',
+          required: true
+        },
+        {
+          prompt: 'CD rainbow',
+          hint: 'Tilt gently',
+          required: false
+        }
+      ]
+    });
+
+    expect(created.category).toBe('optics');
+    expect(created.safetyNote).toBe('Avoid staring into bright LEDs.');
+    expect(created.steps[0].sampleObjective).toBe('Coin edge texture');
+    expect(created.steps[1].required).toBe(false);
+
+    const afterRequired = await storage.setQuestStepCompletion({
+      questId: created.id,
+      stepId: created.steps[0].id,
+      completed: true
+    });
+    expect(afterRequired.isComplete).toBe(true);
+    expect(afterRequired.isMastered).toBe(false);
+    expect(afterRequired.completedRequiredStepCount).toBe(1);
+    expect(afterRequired.bonusStepCount).toBe(1);
+
+    const afterBonus = await storage.setQuestStepCompletion({
+      questId: created.id,
+      stepId: created.steps[1].id,
+      completed: true
+    });
+    expect(afterBonus.isComplete).toBe(true);
+    expect(afterBonus.isMastered).toBe(true);
+    expect(afterBonus.completedBonusStepCount).toBe(1);
+  });
 });

@@ -15,23 +15,36 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  QUEST_CATEGORIES,
   createAIProvider,
+  evaluateQuestProgress,
+  filterQuests,
+  isDifficultyMatchForAge,
   localizeQuestWithProgress,
   type ActiveQuestStepRef,
   type AppSettingsView,
+  type QuestCategory,
+  type QuestStatusFilter,
   type QuestWithProgress,
-  type Specimen
+  type Specimen,
+  type TranslationKey
 } from '@max-scope/core';
 import {
   AlertCircle,
+  AlertTriangle,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
+  Clock,
   Compass,
   Image as ImageIcon,
+  Lightbulb,
   Microscope,
   Pencil,
   Plus,
+  Search,
   Settings,
   Sparkles,
   Trash2,
@@ -69,6 +82,7 @@ interface DraftStep {
   id?: string;
   prompt: string;
   hint: string;
+  required?: boolean;
 }
 
 interface VerifyTarget {
@@ -76,6 +90,18 @@ interface VerifyTarget {
   questTitle: string;
   stepId: string;
   stepPrompt: string;
+  sampleObjective?: string;
+}
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: QuestStatusFilter; labelKey: TranslationKey }> = [
+  { value: 'all', labelKey: 'quests.statusAll' },
+  { value: 'in-progress', labelKey: 'quests.statusInProgress' },
+  { value: 'completed', labelKey: 'quests.statusCompleted' },
+  { value: 'assigned', labelKey: 'quests.statusAssigned' }
+];
+
+function categoryLabelKey(category: QuestCategory): TranslationKey {
+  return `quests.category.${category}` as TranslationKey;
 }
 
 interface VerifyFeedback {
@@ -125,6 +151,12 @@ export function QuestsScreen({
   const [deletingById, setDeletingById] = useState<Record<string, true>>({});
   const [viewError, setViewError] = useState<string | null>(null);
 
+  // Filters & expandable step tips state.
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<QuestStatusFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<QuestCategory | 'all'>('all');
+  const [expandedTips, setExpandedTips] = useState<Record<string, boolean>>({});
+
   // Create / Edit custom quest modal state.
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingQuestId, setEditingQuestId] = useState<string | null>(null);
@@ -132,7 +164,7 @@ export function QuestsScreen({
   const [draftDescription, setDraftDescription] = useState('');
   const [draftEmoji, setDraftEmoji] = useState('🔬');
   const [draftBadgeLabel, setDraftBadgeLabel] = useState('');
-  const [draftSteps, setDraftSteps] = useState<DraftStep[]>([{ prompt: '', hint: '' }]);
+  const [draftSteps, setDraftSteps] = useState<DraftStep[]>([{ prompt: '', hint: '', required: true }]);
   const [savingQuest, setSavingQuest] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
 
@@ -162,6 +194,34 @@ export function QuestsScreen({
     [quests, locale]
   );
 
+  const availableCategories = useMemo(() => {
+    const present = new Set<QuestCategory>();
+    for (const quest of localizedQuests) {
+      present.add(quest.category ?? 'custom');
+    }
+    return QUEST_CATEGORIES.filter((cat) => present.has(cat));
+  }, [localizedQuests]);
+
+  const filteredQuests = useMemo(
+    () =>
+      filterQuests(localizedQuests, {
+        search: searchQuery,
+        status: statusFilter,
+        category: categoryFilter
+      }),
+    [localizedQuests, searchQuery, statusFilter, categoryFilter]
+  );
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('all');
+    setCategoryFilter('all');
+  };
+
+  const toggleStepTips = (tipKey: string) => {
+    setExpandedTips((prev) => ({ ...prev, [tipKey]: !prev[tipKey] }));
+  };
+
   const summary = useMemo(() => computeQuestSummary(localizedQuests), [localizedQuests]);
 
   const specimenById = useMemo(() => {
@@ -183,7 +243,7 @@ export function QuestsScreen({
     setDraftDescription('');
     setDraftEmoji('🔬');
     setDraftBadgeLabel('');
-    setDraftSteps([{ prompt: '', hint: '' }]);
+    setDraftSteps([{ prompt: '', hint: '', required: true }]);
     setEditorError(null);
     setEditorOpen(true);
   };
@@ -196,8 +256,13 @@ export function QuestsScreen({
     setDraftBadgeLabel(quest.badgeLabel);
     setDraftSteps(
       quest.steps.length > 0
-        ? quest.steps.map((step) => ({ id: step.id, prompt: step.prompt, hint: step.hint }))
-        : [{ prompt: '', hint: '' }]
+        ? quest.steps.map((step) => ({
+            id: step.id,
+            prompt: step.prompt,
+            hint: step.hint,
+            required: step.required !== false
+          }))
+        : [{ prompt: '', hint: '', required: true }]
     );
     setEditorError(null);
     setEditorOpen(true);
@@ -275,8 +340,14 @@ export function QuestsScreen({
     );
   };
 
+  const handleStepRequiredChange = (index: number, required: boolean) => {
+    setDraftSteps((prev) =>
+      prev.map((step, idx) => (idx === index ? { ...step, required } : step))
+    );
+  };
+
   const handleAddStep = () => {
-    setDraftSteps((prev) => [...prev, { prompt: '', hint: '' }]);
+    setDraftSteps((prev) => [...prev, { prompt: '', hint: '', required: true }]);
   };
 
   const handleRemoveStep = (index: number) => {
@@ -303,7 +374,8 @@ export function QuestsScreen({
       .map((step) => ({
         ...(step.id ? { id: step.id } : {}),
         prompt: step.prompt.trim(),
-        hint: step.hint.trim()
+        hint: step.hint.trim(),
+        ...(step.required === false ? { required: false } : {})
       }))
       .filter((step) => step.prompt.length > 0);
 
@@ -391,6 +463,7 @@ export function QuestsScreen({
         mimeType: specimen.mimeType,
         questTitle: target.questTitle,
         stepPrompt: target.stepPrompt,
+        ...(target.sampleObjective ? { sampleObjective: target.sampleObjective } : {}),
         ageLevel: settings.ageLevel,
         locale: settings.language
       });
@@ -503,6 +576,99 @@ export function QuestsScreen({
           </View>
         </View>
 
+        {/* Search & Filters */}
+        <View style={styles.filterCard}>
+          <View style={styles.searchRow}>
+            <Search size={18} color={theme.colors.textMuted} />
+            <TextInput
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={t('quests.searchPlaceholder')}
+              placeholderTextColor={theme.colors.textMuted}
+              accessibilityLabel={t('quests.searchAriaLabel')}
+            />
+            {searchQuery ? (
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                accessibilityRole="button"
+                accessibilityLabel={t('notebook.clearSearch')}
+              >
+                <X size={18} color={theme.colors.textMuted} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChipRow}
+          >
+            {STATUS_FILTER_OPTIONS.map((option) => {
+              const active = statusFilter === option.value;
+              return (
+                <TouchableOpacity
+                  key={option.value}
+                  style={[styles.filterChip, active && styles.filterChipActive]}
+                  onPress={() => setStatusFilter(option.value)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    {t(option.labelKey)}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChipRow}
+          >
+            <TouchableOpacity
+              style={[
+                styles.categoryChip,
+                categoryFilter === 'all' && styles.categoryChipActive
+              ]}
+              onPress={() => setCategoryFilter('all')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: categoryFilter === 'all' }}
+            >
+              <Text
+                style={[
+                  styles.categoryChipText,
+                  categoryFilter === 'all' && styles.categoryChipTextActive
+                ]}
+              >
+                {t('quests.category.all')}
+              </Text>
+            </TouchableOpacity>
+            {availableCategories.map((cat) => {
+              const active = categoryFilter === cat;
+              return (
+                <TouchableOpacity
+                  key={cat}
+                  style={[styles.categoryChip, active && styles.categoryChipActive]}
+                  onPress={() => setCategoryFilter(cat)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Text
+                    style={[
+                      styles.categoryChipText,
+                      active && styles.categoryChipTextActive
+                    ]}
+                  >
+                    {t(categoryLabelKey(cat))}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
         {viewError ? (
           <View style={styles.errorBanner} accessibilityRole="alert">
             <AlertCircle size={18} color={theme.colors.danger} />
@@ -511,228 +677,362 @@ export function QuestsScreen({
         ) : null}
 
         {/* Quest Cards */}
-        {localizedQuests.map((quest) => {
-          const percent =
-            quest.steps.length > 0
-              ? Math.round((quest.completedStepCount / quest.steps.length) * 100)
-              : 0;
-          const isDeleting = Boolean(deletingById[quest.id]);
-
-          return (
-            <View
-              key={quest.id}
-              style={[styles.questCard, quest.isComplete && styles.questCardComplete]}
+        {filteredQuests.length === 0 ? (
+          <View style={styles.emptyFilterCard}>
+            <Compass size={32} color={theme.colors.textMuted} />
+            <Text style={styles.emptyFilterText}>{t('quests.noMatches')}</Text>
+            <TouchableOpacity
+              style={styles.clearFiltersButton}
+              onPress={clearFilters}
+              accessibilityRole="button"
             >
-              <View style={styles.questHeader}>
-                <View style={styles.questHeaderMain}>
-                  <View style={styles.questEmojiTile}>
-                    <Text style={styles.questEmoji}>{quest.badgeEmoji}</Text>
+              <Text style={styles.clearFiltersText}>{t('quests.clearFilters')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          filteredQuests.map((quest) => {
+            const evaluated = evaluateQuestProgress(quest, quest.progress);
+            const percent =
+              quest.steps.length > 0
+                ? Math.round((evaluated.completedStepCount / quest.steps.length) * 100)
+                : 0;
+            const isDeleting = Boolean(deletingById[quest.id]);
+            const matchesAge = isDifficultyMatchForAge(quest.difficulty, settings.ageLevel);
+
+            return (
+              <View
+                key={quest.id}
+                style={[
+                  styles.questCard,
+                  evaluated.isComplete && styles.questCardComplete,
+                  evaluated.isMastered && styles.questCardMastered
+                ]}
+              >
+                <View style={styles.questHeader}>
+                  <View style={styles.questHeaderMain}>
+                    <View style={styles.questEmojiTile}>
+                      <Text style={styles.questEmoji}>{quest.badgeEmoji}</Text>
+                    </View>
+                    <View style={styles.questTitleWrap}>
+                      <View style={styles.questBadgeRow}>
+                        <Text style={styles.questTitle}>{quest.title}</Text>
+                        <View
+                          style={[
+                            styles.kindPill,
+                            quest.builtIn ? styles.starterPill : styles.customPill
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.kindPillText,
+                              quest.builtIn ? styles.starterPillText : styles.customPillText
+                            ]}
+                          >
+                            {quest.builtIn ? t('quests.starterPack') : t('quests.customQuest')}
+                          </Text>
+                        </View>
+                        {quest.category ? (
+                          <View style={styles.metaPill}>
+                            <Text style={styles.metaPillText}>
+                              {t(categoryLabelKey(quest.category))}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {quest.difficulty ? (
+                          <View style={[styles.metaPill, matchesAge && styles.ageMatchPill]}>
+                            <Text
+                              style={[
+                                styles.metaPillText,
+                                matchesAge && styles.ageMatchPillText
+                              ]}
+                            >
+                              {quest.difficulty === 'all'
+                                ? t('quests.difficultyAll')
+                                : quest.difficulty}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {quest.estimatedMinutes !== undefined && quest.estimatedMinutes > 0 ? (
+                          <View style={[styles.metaPill, styles.metaPillIconRow]}>
+                            <Clock size={11} color={theme.colors.textSecondary} />
+                            <Text style={styles.metaPillText}>
+                              {t('quests.estimatedMinutes', { minutes: quest.estimatedMinutes })}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {evaluated.isMastered ? (
+                        <View style={styles.masteredBadgePill}>
+                          <Text style={styles.masteredBadgeText}>{t('quests.masteredRibbon')}</Text>
+                        </View>
+                      ) : null}
+                      {evaluated.isComplete ? (
+                        <View style={styles.completeBadgePill}>
+                          <Award size={12} color={theme.colors.success} />
+                          <Text style={styles.completeBadgeText}>{quest.badgeLabel}</Text>
+                        </View>
+                      ) : null}
+                      {quest.description ? (
+                        <Text style={styles.questDescription}>{quest.description}</Text>
+                      ) : null}
+                    </View>
                   </View>
-                  <View style={styles.questTitleWrap}>
-                    <View style={styles.questBadgeRow}>
-                      <Text style={styles.questTitle}>{quest.title}</Text>
+
+                  {quest.safetyNote ? (
+                    <View style={styles.safetyBanner}>
+                      <AlertTriangle size={16} color="#B45309" />
+                      <Text style={styles.safetyText}>
+                        <Text style={styles.safetyTitle}>{t('quests.safetyNoteTitle')}: </Text>
+                        {quest.safetyNote}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {!quest.builtIn ? (
+                    <View style={styles.questActionsRow}>
+                      <TouchableOpacity
+                        style={styles.iconActionButton}
+                        onPress={() => openEditModal(quest)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('quests.editQuest')}
+                      >
+                        <Pencil size={18} color={theme.colors.textSecondary} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.deleteActionButton, isDeleting && styles.disabledButton]}
+                        disabled={isDeleting}
+                        onPress={() => handleDeletePress(quest)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('quests.deleteQuest')}
+                      >
+                        {isDeleting ? (
+                          <ActivityIndicator size="small" color={theme.colors.danger} />
+                        ) : (
+                          <Trash2 size={18} color={theme.colors.danger} />
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+
+                  <View style={styles.progressBarRow}>
+                    <View style={styles.progressTrackThin}>
                       <View
                         style={[
-                          styles.kindPill,
-                          quest.builtIn ? styles.starterPill : styles.customPill
+                          styles.progressFillThin,
+                          evaluated.isComplete ? styles.progressFillComplete : styles.progressFillAmber,
+                          { width: `${percent}%` }
+                        ]}
+                      />
+                    </View>
+                    <Text style={styles.questStepCount}>
+                      {evaluated.completedStepCount} / {quest.steps.length}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Steps */}
+                <View style={styles.stepsList}>
+                  {quest.steps.map((step, index) => {
+                    const stepProgress = quest.progress[step.id];
+                    const isCompleted = Boolean(stepProgress?.completed);
+                    const isBonus = step.required === false;
+                    const tipKey = `${quest.id}:${step.id}`;
+                    const isToggling = Boolean(togglingByKey[tipKey]);
+                    const hasTips = Boolean(
+                      step.magnificationTip || step.lightingTip || step.discussionQuestion
+                    );
+                    const tipsOpen = Boolean(expandedTips[tipKey]);
+                    const linkedSpecimen = stepProgress?.specimenId
+                      ? specimenById.get(stepProgress.specimenId)
+                      : undefined;
+                    const linkedThumbFile = linkedSpecimen
+                      ? linkedSpecimen.thumbnailFileName ||
+                        (linkedSpecimen.type === 'photo' ? linkedSpecimen.fileName : null)
+                      : null;
+
+                    return (
+                      <View
+                        key={step.id}
+                        style={[
+                          styles.stepRow,
+                          index > 0 && styles.stepRowBorder,
+                          isCompleted && styles.stepRowComplete
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.kindPillText,
-                            quest.builtIn ? styles.starterPillText : styles.customPillText
-                          ]}
-                        >
-                          {quest.builtIn ? t('quests.starterPack') : t('quests.customQuest')}
-                        </Text>
-                      </View>
-                    </View>
-                    {quest.isComplete ? (
-                      <View style={styles.completeBadgePill}>
-                        <Award size={12} color={theme.colors.success} />
-                        <Text style={styles.completeBadgeText}>{quest.badgeLabel}</Text>
-                      </View>
-                    ) : null}
-                    {quest.description ? (
-                      <Text style={styles.questDescription}>{quest.description}</Text>
-                    ) : null}
-                  </View>
-                </View>
-
-                {!quest.builtIn ? (
-                  <View style={styles.questActionsRow}>
-                    <TouchableOpacity
-                      style={styles.iconActionButton}
-                      onPress={() => openEditModal(quest)}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('quests.editQuest')}
-                    >
-                      <Pencil size={18} color={theme.colors.textSecondary} />
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.deleteActionButton, isDeleting && styles.disabledButton]}
-                      disabled={isDeleting}
-                      onPress={() => handleDeletePress(quest)}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('quests.deleteQuest')}
-                    >
-                      {isDeleting ? (
-                        <ActivityIndicator size="small" color={theme.colors.danger} />
-                      ) : (
-                        <Trash2 size={18} color={theme.colors.danger} />
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-
-                <View style={styles.progressBarRow}>
-                  <View style={styles.progressTrackThin}>
-                    <View
-                      style={[
-                        styles.progressFillThin,
-                        quest.isComplete ? styles.progressFillComplete : styles.progressFillAmber,
-                        { width: `${percent}%` }
-                      ]}
-                    />
-                  </View>
-                  <Text style={styles.questStepCount}>
-                    {quest.completedStepCount} / {quest.steps.length}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Steps */}
-              <View style={styles.stepsList}>
-                {quest.steps.map((step, index) => {
-                  const stepProgress = quest.progress[step.id];
-                  const isCompleted = Boolean(stepProgress?.completed);
-                  const isToggling = Boolean(togglingByKey[`${quest.id}:${step.id}`]);
-                  const linkedSpecimen = stepProgress?.specimenId
-                    ? specimenById.get(stepProgress.specimenId)
-                    : undefined;
-                  const linkedThumbFile = linkedSpecimen
-                    ? linkedSpecimen.thumbnailFileName ||
-                      (linkedSpecimen.type === 'photo' ? linkedSpecimen.fileName : null)
-                    : null;
-
-                  return (
-                    <View
-                      key={step.id}
-                      style={[
-                        styles.stepRow,
-                        index > 0 && styles.stepRowBorder,
-                        isCompleted && styles.stepRowComplete
-                      ]}
-                    >
-                      <View style={styles.stepTop}>
-                        {isCompleted ? (
-                          <CheckCircle2 size={22} color={theme.colors.success} />
-                        ) : (
-                          <Circle size={22} color={theme.colors.border} />
-                        )}
-                        <View style={styles.stepTextWrap}>
-                          <Text
-                            style={[styles.stepPrompt, isCompleted && styles.stepPromptComplete]}
-                          >
-                            {step.prompt}
-                          </Text>
-                          {isCompleted && stepProgress?.verifiedByAI ? (
-                            <View style={styles.aiVerifiedPill}>
-                              <Sparkles size={12} color={theme.colors.tealDark} />
-                              <Text style={styles.aiVerifiedText}>{t('quests.aiVerified')}</Text>
-                            </View>
-                          ) : null}
-                          {step.hint ? (
-                            <Text style={styles.stepHint}>
-                              {t('quests.hintPrefix', { hint: step.hint })}
-                            </Text>
-                          ) : null}
-
-                          {linkedSpecimen ? (
-                            <TouchableOpacity
-                              style={styles.linkedSpecimenChip}
-                              onPress={() => onOpenSpecimenInNotebook(linkedSpecimen.id)}
-                              accessibilityRole="button"
-                              accessibilityLabel={getSafeSpecimenLabel(linkedSpecimen, locale)}
-                            >
-                              {linkedThumbFile ? (
-                                <Image
-                                  source={{ uri: storage.resolveMediaUri(linkedThumbFile) }}
-                                  style={styles.linkedThumb}
-                                />
-                              ) : null}
-                              <Text style={styles.linkedLabel} numberOfLines={1}>
-                                {getSafeSpecimenLabel(linkedSpecimen, locale)}
+                        <View style={styles.stepTop}>
+                          {isCompleted ? (
+                            <CheckCircle2 size={22} color={theme.colors.success} />
+                          ) : (
+                            <Circle size={22} color={theme.colors.border} />
+                          )}
+                          <View style={styles.stepTextWrap}>
+                            <View style={styles.questBadgeRow}>
+                              <Text
+                                style={[styles.stepPrompt, isCompleted && styles.stepPromptComplete]}
+                              >
+                                {step.prompt}
                               </Text>
-                            </TouchableOpacity>
-                          ) : null}
+                              {isBonus ? (
+                                <View style={styles.bonusPill}>
+                                  <Text style={styles.bonusPillText}>
+                                    {t('quests.bonusStepBadge')}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            {isCompleted && stepProgress?.verifiedByAI ? (
+                              <View style={styles.aiVerifiedPill}>
+                                <Sparkles size={12} color={theme.colors.tealDark} />
+                                <Text style={styles.aiVerifiedText}>{t('quests.aiVerified')}</Text>
+                              </View>
+                            ) : null}
+                            {step.hint ? (
+                              <Text style={styles.stepHint}>
+                                {t('quests.hintPrefix', { hint: step.hint })}
+                              </Text>
+                            ) : null}
+
+                            {hasTips ? (
+                              <View style={styles.tipsWrap}>
+                                <TouchableOpacity
+                                  style={styles.tipsToggleButton}
+                                  onPress={() => toggleStepTips(tipKey)}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ expanded: tipsOpen }}
+                                >
+                                  <Lightbulb size={14} color="#D97706" />
+                                  <Text style={styles.tipsToggleText}>
+                                    {tipsOpen ? t('quests.hideTips') : t('quests.showTips')}
+                                  </Text>
+                                  {tipsOpen ? (
+                                    <ChevronUp size={14} color={theme.colors.textSecondary} />
+                                  ) : (
+                                    <ChevronDown size={14} color={theme.colors.textSecondary} />
+                                  )}
+                                </TouchableOpacity>
+
+                                {tipsOpen ? (
+                                  <View style={styles.tipsPanel}>
+                                    {step.magnificationTip ? (
+                                      <Text style={styles.tipItem}>
+                                        <Text style={styles.tipItemLabel}>
+                                          {t('quests.magnificationTipLabel')}:{' '}
+                                        </Text>
+                                        {step.magnificationTip}
+                                      </Text>
+                                    ) : null}
+                                    {step.lightingTip ? (
+                                      <Text style={styles.tipItem}>
+                                        <Text style={styles.tipItemLabel}>
+                                          {t('quests.lightingTipLabel')}:{' '}
+                                        </Text>
+                                        {step.lightingTip}
+                                      </Text>
+                                    ) : null}
+                                    {step.discussionQuestion ? (
+                                      <Text style={styles.tipItem}>
+                                        <Text style={styles.tipItemLabel}>
+                                          {t('quests.discussionQuestionLabel')}:{' '}
+                                        </Text>
+                                        {step.discussionQuestion}
+                                      </Text>
+                                    ) : null}
+                                  </View>
+                                ) : null}
+                              </View>
+                            ) : null}
+
+                            {linkedSpecimen ? (
+                              <TouchableOpacity
+                                style={styles.linkedSpecimenChip}
+                                onPress={() => onOpenSpecimenInNotebook(linkedSpecimen.id)}
+                                accessibilityRole="button"
+                                accessibilityLabel={getSafeSpecimenLabel(linkedSpecimen, locale)}
+                              >
+                                {linkedThumbFile ? (
+                                  <Image
+                                    source={{ uri: storage.resolveMediaUri(linkedThumbFile) }}
+                                    style={styles.linkedThumb}
+                                  />
+                                ) : null}
+                                <Text style={styles.linkedLabel} numberOfLines={1}>
+                                  {getSafeSpecimenLabel(linkedSpecimen, locale)}
+                                </Text>
+                              </TouchableOpacity>
+                            ) : null}
+                          </View>
+                        </View>
+
+                        <View style={styles.stepButtonsRow}>
+                          <TouchableOpacity
+                            style={styles.liveScopeButton}
+                            onPress={() =>
+                              onActivateQuestStep({
+                                questId: quest.id,
+                                questTitle: quest.title,
+                                stepId: step.id,
+                                stepPrompt: step.prompt
+                              })
+                            }
+                            accessibilityRole="button"
+                          >
+                            <Microscope size={16} color={theme.colors.tealDark} />
+                            <Text style={styles.liveScopeButtonText}>{t('nav.live')}</Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={styles.verifyButton}
+                            onPress={() =>
+                              openVerifyModal({
+                                questId: quest.id,
+                                questTitle: quest.title,
+                                stepId: step.id,
+                                stepPrompt: step.prompt,
+                                ...(step.sampleObjective
+                                  ? { sampleObjective: step.sampleObjective }
+                                  : {})
+                              })
+                            }
+                            accessibilityRole="button"
+                          >
+                            <ImageIcon size={16} color={theme.colors.indigo} />
+                            <Text style={styles.verifyButtonText}>
+                              {t('quests.verifyWithPhoto')}
+                            </Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={[
+                              isCompleted ? styles.undoButton : styles.completeButton,
+                              isToggling && styles.disabledButton
+                            ]}
+                            disabled={isToggling}
+                            onPress={() => void handleToggleStep(quest.id, step.id, isCompleted)}
+                            accessibilityRole="button"
+                          >
+                            {isToggling ? (
+                              <ActivityIndicator
+                                size="small"
+                                color={isCompleted ? theme.colors.slate : theme.colors.success}
+                              />
+                            ) : null}
+                            <Text
+                              style={
+                                isCompleted ? styles.undoButtonText : styles.completeButtonText
+                              }
+                            >
+                              {isCompleted ? t('common.undo') : t('quests.markComplete')}
+                            </Text>
+                          </TouchableOpacity>
                         </View>
                       </View>
-
-                      <View style={styles.stepButtonsRow}>
-                        <TouchableOpacity
-                          style={styles.liveScopeButton}
-                          onPress={() =>
-                            onActivateQuestStep({
-                              questId: quest.id,
-                              questTitle: quest.title,
-                              stepId: step.id,
-                              stepPrompt: step.prompt
-                            })
-                          }
-                          accessibilityRole="button"
-                        >
-                          <Microscope size={16} color={theme.colors.tealDark} />
-                          <Text style={styles.liveScopeButtonText}>{t('nav.live')}</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.verifyButton}
-                          onPress={() =>
-                            openVerifyModal({
-                              questId: quest.id,
-                              questTitle: quest.title,
-                              stepId: step.id,
-                              stepPrompt: step.prompt
-                            })
-                          }
-                          accessibilityRole="button"
-                        >
-                          <ImageIcon size={16} color={theme.colors.indigo} />
-                          <Text style={styles.verifyButtonText}>{t('quests.verifyWithPhoto')}</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={[
-                            isCompleted ? styles.undoButton : styles.completeButton,
-                            isToggling && styles.disabledButton
-                          ]}
-                          disabled={isToggling}
-                          onPress={() => void handleToggleStep(quest.id, step.id, isCompleted)}
-                          accessibilityRole="button"
-                        >
-                          {isToggling ? (
-                            <ActivityIndicator
-                              size="small"
-                              color={isCompleted ? theme.colors.slate : theme.colors.success}
-                            />
-                          ) : null}
-                          <Text
-                            style={
-                              isCompleted ? styles.undoButtonText : styles.completeButtonText
-                            }
-                          >
-                            {isCompleted ? t('common.undo') : t('quests.markComplete')}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  );
-                })}
+                    );
+                  })}
+                </View>
               </View>
-            </View>
-          );
-        })}
+            );
+          })
+        )}
       </ScrollView>
 
       {/* Verify with Notebook Photo Modal */}
@@ -1035,6 +1335,19 @@ export function QuestsScreen({
                     placeholder={t('quests.stepHintPlaceholder')}
                     placeholderTextColor={theme.colors.textMuted}
                   />
+                  <TouchableOpacity
+                    style={styles.bonusToggleRow}
+                    onPress={() => handleStepRequiredChange(index, step.required === false)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: step.required === false }}
+                  >
+                    {step.required === false ? (
+                      <CheckCircle2 size={20} color="#D97706" />
+                    ) : (
+                      <Circle size={20} color={theme.colors.border} />
+                    )}
+                    <Text style={styles.bonusToggleText}>{t('quests.stepBonusLabel')}</Text>
+                  </TouchableOpacity>
                 </View>
               ))}
             </ScrollView>
@@ -1799,5 +2112,216 @@ const styles = StyleSheet.create({
   },
   disabledButton: {
     opacity: 0.5
+  },
+  filterCard: {
+    backgroundColor: theme.colors.surface,
+    borderColor: theme.colors.border,
+    borderWidth: 1,
+    borderRadius: theme.radii.lg,
+    padding: theme.spacing.sm,
+    gap: theme.spacing.sm
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    backgroundColor: theme.colors.background,
+    borderColor: theme.colors.border,
+    borderWidth: 1,
+    borderRadius: theme.radii.md,
+    paddingHorizontal: theme.spacing.sm,
+    minHeight: 44
+  },
+  searchInput: {
+    flex: 1,
+    ...theme.typography.body,
+    color: theme.colors.slate,
+    paddingVertical: 6
+  },
+  filterChipRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.xs
+  },
+  filterChip: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: 8,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceMuted
+  },
+  filterChipActive: {
+    backgroundColor: theme.colors.indigo
+  },
+  filterChipText: {
+    ...theme.typography.caption,
+    fontWeight: '700',
+    color: theme.colors.textSecondary
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF'
+  },
+  categoryChip: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: 6,
+    borderRadius: theme.radii.pill,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface
+  },
+  categoryChipActive: {
+    borderColor: theme.colors.teal,
+    backgroundColor: theme.colors.teal
+  },
+  categoryChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: theme.colors.textSecondary
+  },
+  categoryChipTextActive: {
+    color: '#FFFFFF'
+  },
+  emptyFilterCard: {
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.surface,
+    borderColor: theme.colors.border,
+    borderWidth: 1,
+    borderRadius: theme.radii.lg,
+    padding: theme.spacing.xl
+  },
+  emptyFilterText: {
+    ...theme.typography.body,
+    color: theme.colors.textSecondary,
+    textAlign: 'center'
+  },
+  clearFiltersButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.lg,
+    borderRadius: theme.radii.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.background
+  },
+  clearFiltersText: {
+    ...theme.typography.caption,
+    fontWeight: '700',
+    color: theme.colors.slate
+  },
+  questCardMastered: {
+    borderColor: '#F59E0B',
+    borderWidth: 2
+  },
+  metaPill: {
+    borderRadius: theme.radii.pill,
+    backgroundColor: theme.colors.surfaceMuted,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 2
+  },
+  metaPillIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3
+  },
+  metaPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: theme.colors.textSecondary
+  },
+  ageMatchPill: {
+    backgroundColor: theme.colors.indigo
+  },
+  ageMatchPillText: {
+    color: '#FFFFFF',
+    fontWeight: '700'
+  },
+  masteredBadgePill: {
+    alignSelf: 'flex-start',
+    borderRadius: theme.radii.pill,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 2
+  },
+  masteredBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#92400E'
+  },
+  safetyBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.xs,
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+    borderWidth: 1,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.sm
+  },
+  safetyTitle: {
+    fontWeight: '700',
+    color: '#92400E'
+  },
+  safetyText: {
+    flex: 1,
+    ...theme.typography.caption,
+    color: '#78350F'
+  },
+  bonusPill: {
+    borderRadius: theme.radii.pill,
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 2
+  },
+  bonusPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E'
+  },
+  tipsWrap: {
+    marginTop: 4,
+    gap: 6
+  },
+  tipsToggleButton: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: 6,
+    borderRadius: theme.radii.md,
+    backgroundColor: theme.colors.surfaceMuted
+  },
+  tipsToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: theme.colors.textSecondary
+  },
+  tipsPanel: {
+    backgroundColor: theme.colors.background,
+    borderColor: theme.colors.border,
+    borderWidth: 1,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.sm,
+    gap: 4
+  },
+  tipItem: {
+    ...theme.typography.caption,
+    color: theme.colors.textSecondary
+  },
+  tipItemLabel: {
+    fontWeight: '700',
+    color: theme.colors.slate
+  },
+  bonusToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingVertical: 4
+  },
+  bonusToggleText: {
+    ...theme.typography.caption,
+    fontWeight: '600',
+    color: theme.colors.textSecondary
   }
 });

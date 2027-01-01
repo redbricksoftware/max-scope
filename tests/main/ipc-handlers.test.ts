@@ -577,7 +577,8 @@ describe('registerIpcHandlers', () => {
     });
     const verifyBody = String((fetchMock.mock.calls[2][1] as RequestInit).body);
     expect(verifyBody).toContain('Spanish');
-    expect(verifyBody).toContain('Laboratorio de cocina');
+    expect(verifyBody).toContain('Laboratorio de Cocina');
+    expect(verifyBody).toContain('sample_objective');
   });
 
   it('handles AI_LIST_MODELS with PIN gate, fallback when unconfigured, live results, and error fallback', async () => {

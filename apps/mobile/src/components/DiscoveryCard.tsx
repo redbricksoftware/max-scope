@@ -8,7 +8,9 @@ import {
   View
 } from 'react-native';
 import {
+  STARTER_QUESTS,
   createAIProvider,
+  findQuestStepSampleObjective,
   type AIConfidence,
   type ActiveQuestStepRef,
   type AppSettingsView,
@@ -347,11 +349,17 @@ export function DiscoveryCard({
         settings.models[settings.activeProvider]
       );
       const imageBase64 = await readSpecimenPhotoBase64(storage, targetSpecimen.fileName);
+      const sampleObjective = findQuestStepSampleObjective(
+        STARTER_QUESTS,
+        targetQuestStep.questId,
+        targetQuestStep.stepId
+      );
       const result = await provider.verifyQuestStep({
         imageBase64,
         mimeType: targetSpecimen.mimeType,
         questTitle: targetQuestStep.questTitle,
         stepPrompt: targetQuestStep.stepPrompt,
+        ...(sampleObjective ? { sampleObjective } : {}),
         ageLevel: settings.ageLevel,
         locale: settings.language
       });

@@ -558,4 +558,76 @@ describe('createExpoFileSystemAdapter().moveFile', () => {
     await storage.deleteQuest(quest.id);
     expect((await storage.getSpecimen(specimen.id))?.questLinks).toEqual([]);
   });
+
+  it('loads v1 max-scope-data.json with 12 starter quests and preserves v2 custom metadata and bonus-step mastery', async () => {
+    const fs = new InMemoryFileSystem();
+    await fs.writeText(
+      INDEX_URI,
+      JSON.stringify({
+        version: 1,
+        specimens: [],
+        customQuests: [
+          {
+            id: 'legacy-q',
+            title: 'Old Quest',
+            description: 'No v2 fields',
+            badgeEmoji: '🔬',
+            badgeLabel: 'Scout',
+            builtIn: false,
+            steps: [{ id: 'old-1', prompt: 'Check fabric', hint: 'Stretch flat' }]
+          }
+        ],
+        questProgress: {
+          'kitchen-lab': { 'kitchen-crystals': { completed: true } }
+        }
+      })
+    );
+
+    const storage = new MobileStorageProvider(ROOT, fs);
+    const quests = await storage.listQuests();
+    expect(quests).toHaveLength(STARTER_QUESTS.length + 1);
+    expect(quests.find((q) => q.id === 'kitchen-lab')?.completedStepCount).toBe(1);
+    expect(quests.find((q) => q.id === 'legacy-q')?.isMastered).toBe(false);
+
+    const created = await storage.saveCustomQuest({
+      title: 'Mobile v2 Quest',
+      description: 'With bonus step',
+      badgeEmoji: '💧',
+      badgeLabel: 'Water Ace',
+      category: 'water',
+      difficulty: '6-9',
+      estimatedMinutes: 10,
+      tags: ['drops'],
+      safetyNote: 'Keep phone dry.',
+      author: 'Parent',
+      source: 'local-custom',
+      packId: 'm-pack',
+      version: 2,
+      steps: [
+        {
+          prompt: 'Salt ring',
+          hint: 'Dry one drop',
+          sampleObjective: 'Evaporated salt ring',
+          magnificationTip: 'Start wide',
+          lightingTip: 'Top light',
+          discussionQuestion: 'Where did the water go?',
+          referenceImageUrl: 'https://example.com/salt.jpg',
+          required: true
+        },
+        {
+          prompt: 'Soap film',
+          hint: 'Tilt slowly',
+          required: false
+        }
+      ]
+    });
+
+    const afterReq = await storage.setQuestStepComplete(created.id, created.steps[0].id, true);
+    expect(afterReq.isComplete).toBe(true);
+    expect(afterReq.isMastered).toBe(false);
+    expect(afterReq.safetyNote).toBe('Keep phone dry.');
+
+    const afterBonus = await storage.setQuestStepComplete(created.id, created.steps[1].id, true);
+    expect(afterBonus.isMastered).toBe(true);
+  });
 });

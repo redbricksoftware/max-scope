@@ -3,6 +3,9 @@ import type {
   ChatMessage,
   MediaType,
   Quest,
+  QuestCategory,
+  QuestDifficulty,
+  QuestSource,
   QuestWithProgress,
   Specimen,
   WorkspaceInfo
@@ -48,10 +51,25 @@ export interface CustomQuestInput {
   description: string;
   badgeEmoji: string;
   badgeLabel: string;
+  category?: QuestCategory;
+  difficulty?: QuestDifficulty;
+  estimatedMinutes?: number;
+  tags?: string[];
+  safetyNote?: string;
+  author?: string;
+  source?: QuestSource;
+  packId?: string;
+  version?: number;
   steps: Array<{
     id?: string;
     prompt: string;
     hint: string;
+    sampleObjective?: string;
+    magnificationTip?: string;
+    lightingTip?: string;
+    discussionQuestion?: string;
+    referenceImageUrl?: string;
+    required?: boolean;
   }>;
 }
 

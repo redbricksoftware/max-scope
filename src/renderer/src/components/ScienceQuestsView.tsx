@@ -1,26 +1,46 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
+  Clock,
   Compass,
+  Lightbulb,
   Loader2,
   Microscope,
   Pencil,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   X
 } from 'lucide-react';
+import {
+  QUEST_CATEGORIES,
+  evaluateQuestProgress,
+  filterQuests,
+  isDifficultyMatchForAge,
+  type QuestStatusFilter
+} from '@max-scope/core/quest-helpers';
 import { getSpecimenDisplayTitle } from '@max-scope/core/specimen-helpers';
-import { localizeQuestWithProgress, type SupportedLocale } from '@shared/i18n';
-import type { ActiveQuestStepRef, QuestWithProgress, Specimen } from '@shared/types';
+import { localizeQuestWithProgress, type SupportedLocale, type TranslationKey } from '@shared/i18n';
+import type {
+  ActiveQuestStepRef,
+  AgeLevel,
+  QuestCategory,
+  QuestWithProgress,
+  Specimen
+} from '@shared/types';
 import { useI18n } from '../i18n/I18nContext';
 
 export interface ScienceQuestsViewProps {
   quests: QuestWithProgress[];
   specimens: Specimen[];
+  ageLevel?: AgeLevel;
   onActivateQuestStep: (step: ActiveQuestStepRef) => void;
   onQuestsChanged: () => Promise<void> | void;
   onQuestUpdated: (quest: QuestWithProgress) => void;
@@ -31,6 +51,18 @@ interface DraftStep {
   id?: string;
   prompt: string;
   hint: string;
+  required?: boolean;
+}
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: QuestStatusFilter; labelKey: TranslationKey }> = [
+  { value: 'all', labelKey: 'quests.statusAll' },
+  { value: 'in-progress', labelKey: 'quests.statusInProgress' },
+  { value: 'completed', labelKey: 'quests.statusCompleted' },
+  { value: 'assigned', labelKey: 'quests.statusAssigned' }
+];
+
+function categoryLabelKey(category: QuestCategory): TranslationKey {
+  return `quests.category.${category}` as TranslationKey;
 }
 
 const BADGE_EMOJI_PRESETS = ['🔬', '🌿', '🧂', '💎', '🎨', '🐛', '⭐', '🧪'];
@@ -54,6 +86,7 @@ function getSafeSpecimenLabel(
 export function ScienceQuestsView({
   quests,
   specimens,
+  ageLevel,
   onActivateQuestStep,
   onQuestsChanged,
   onQuestUpdated,
@@ -62,6 +95,12 @@ export function ScienceQuestsView({
   const { locale, t } = useI18n();
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
+
+  // Filters & expandable step tips state.
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<QuestStatusFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<QuestCategory | 'all'>('all');
+  const [expandedTips, setExpandedTips] = useState<Record<string, boolean>>({});
 
   // Delete confirmation state for custom quests.
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -74,7 +113,7 @@ export function ScienceQuestsView({
   const [draftDescription, setDraftDescription] = useState('');
   const [draftEmoji, setDraftEmoji] = useState('🔬');
   const [draftBadgeLabel, setDraftBadgeLabel] = useState('');
-  const [draftSteps, setDraftSteps] = useState<DraftStep[]>([{ prompt: '', hint: '' }]);
+  const [draftSteps, setDraftSteps] = useState<DraftStep[]>([{ prompt: '', hint: '', required: true }]);
   const [savingQuest, setSavingQuest] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -102,15 +141,44 @@ export function ScienceQuestsView({
     [quests, locale]
   );
 
+  const availableCategories = useMemo(() => {
+    const present = new Set<QuestCategory>();
+    for (const quest of localizedQuests) {
+      present.add(quest.category ?? 'custom');
+    }
+    return QUEST_CATEGORIES.filter((cat) => present.has(cat));
+  }, [localizedQuests]);
+
+  const filteredQuests = useMemo(
+    () =>
+      filterQuests(localizedQuests, {
+        search: searchQuery,
+        status: statusFilter,
+        category: categoryFilter
+      }),
+    [localizedQuests, searchQuery, statusFilter, categoryFilter]
+  );
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('all');
+    setCategoryFilter('all');
+  };
+
+  const toggleStepTips = (tipKey: string) => {
+    setExpandedTips((prev) => ({ ...prev, [tipKey]: !prev[tipKey] }));
+  };
+
   const stats = useMemo(() => {
     let totalSteps = 0;
     let completedSteps = 0;
     const earnedBadges: Array<{ id: string; emoji: string; label: string }> = [];
 
     for (const quest of localizedQuests) {
+      const evaluated = evaluateQuestProgress(quest, quest.progress);
       totalSteps += quest.steps.length;
-      completedSteps += quest.completedStepCount;
-      if (quest.isComplete) {
+      completedSteps += evaluated.completedStepCount;
+      if (evaluated.isComplete) {
         earnedBadges.push({
           id: quest.id,
           emoji: quest.badgeEmoji,
@@ -137,7 +205,7 @@ export function ScienceQuestsView({
     setDraftDescription('');
     setDraftEmoji('🔬');
     setDraftBadgeLabel('');
-    setDraftSteps([{ prompt: '', hint: '' }]);
+    setDraftSteps([{ prompt: '', hint: '', required: true }]);
     setModalError(null);
     setModalOpen(true);
   };
@@ -150,8 +218,13 @@ export function ScienceQuestsView({
     setDraftBadgeLabel(quest.badgeLabel);
     setDraftSteps(
       quest.steps.length > 0
-        ? quest.steps.map((s) => ({ id: s.id, prompt: s.prompt, hint: s.hint }))
-        : [{ prompt: '', hint: '' }]
+        ? quest.steps.map((s) => ({
+            id: s.id,
+            prompt: s.prompt,
+            hint: s.hint,
+            required: s.required !== false
+          }))
+        : [{ prompt: '', hint: '', required: true }]
     );
     setModalError(null);
     setModalOpen(true);
@@ -195,8 +268,14 @@ export function ScienceQuestsView({
     );
   };
 
+  const handleStepRequiredChange = (index: number, required: boolean) => {
+    setDraftSteps((prev) =>
+      prev.map((step, idx) => (idx === index ? { ...step, required } : step))
+    );
+  };
+
   const handleAddStep = () => {
-    setDraftSteps((prev) => [...prev, { prompt: '', hint: '' }]);
+    setDraftSteps((prev) => [...prev, { prompt: '', hint: '', required: true }]);
   };
 
   const handleRemoveStep = (index: number) => {
@@ -215,7 +294,8 @@ export function ScienceQuestsView({
       .map((step) => ({
         ...(step.id ? { id: step.id } : {}),
         prompt: step.prompt.trim(),
-        hint: step.hint.trim()
+        hint: step.hint.trim(),
+        ...(step.required === false ? { required: false } : {})
       }))
       .filter((step) => step.prompt.length > 0);
 
@@ -332,6 +412,98 @@ export function ScienceQuestsView({
         </div>
       </header>
 
+      {/* Search & Filter Toolbar */}
+      <section className="flex flex-col gap-3 rounded-2xl border border-lab-border bg-lab-surface p-4 shadow-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[220px] flex-1">
+            <Search
+              className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('quests.searchPlaceholder')}
+              aria-label={t('quests.searchAriaLabel')}
+              className="w-full rounded-xl border border-lab-border bg-slate-50 py-2 pe-9 ps-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:bg-white focus:outline-none focus:ring-2 focus:ring-lab-indigo/20"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label={t('notebook.clearSearch')}
+                onClick={() => setSearchQuery('')}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label={t('quests.statusFilterAriaLabel')}
+            className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1"
+          >
+            {STATUS_FILTER_OPTIONS.map((option) => {
+              const active = statusFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter(option.value)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t(option.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label={t('quests.categoryFilterAriaLabel')}
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            aria-pressed={categoryFilter === 'all'}
+            onClick={() => setCategoryFilter('all')}
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+              categoryFilter === 'all'
+                ? 'border-lab-teal bg-lab-teal text-white'
+                : 'border-lab-border bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+            }`}
+          >
+            {t('quests.category.all')}
+          </button>
+          {availableCategories.map((cat) => {
+            const active = categoryFilter === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setCategoryFilter(cat)}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  active
+                    ? 'border-lab-teal bg-lab-teal text-white'
+                    : 'border-lab-border bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                }`}
+              >
+                {t(categoryLabelKey(cat))}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {viewError && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -340,19 +512,38 @@ export function ScienceQuestsView({
       )}
 
       {/* Quest Packs */}
+      {filteredQuests.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-lab-border bg-lab-surface p-10 text-center">
+          <Compass className="h-8 w-8 text-slate-300" aria-hidden="true" />
+          <p className="text-sm font-medium text-slate-600">{t('quests.noMatches')}</p>
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="rounded-xl border border-lab-border bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:bg-slate-50"
+          >
+            {t('quests.clearFilters')}
+          </button>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {localizedQuests.map((quest) => {
+        {filteredQuests.map((quest) => {
+          const evaluated = evaluateQuestProgress(quest, quest.progress);
           const percent =
             quest.steps.length > 0
-              ? Math.round((quest.completedStepCount / quest.steps.length) * 100)
+              ? Math.round((evaluated.completedStepCount / quest.steps.length) * 100)
               : 0;
           const confirmingDelete = confirmDeleteId === quest.id;
+          const matchesAge = Boolean(ageLevel && isDifficultyMatchForAge(quest.difficulty, ageLevel));
 
           return (
             <article
               key={quest.id}
               className={`flex flex-col overflow-hidden rounded-2xl border bg-lab-surface shadow-sm transition ${
-                quest.isComplete ? 'border-emerald-300' : 'border-lab-border'
+                evaluated.isMastered
+                  ? 'border-amber-400 ring-1 ring-amber-200'
+                  : evaluated.isComplete
+                    ? 'border-emerald-300'
+                    : 'border-lab-border'
               }`}
             >
               {/* Card Header */}
@@ -374,7 +565,37 @@ export function ScienceQuestsView({
                         >
                           {quest.builtIn ? t('quests.starterPack') : t('quests.customQuest')}
                         </span>
-                        {quest.isComplete && (
+                        {quest.category && (
+                          <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {t(categoryLabelKey(quest.category))}
+                          </span>
+                        )}
+                        {quest.difficulty && (
+                          <span
+                            data-age-match={matchesAge ? 'true' : 'false'}
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              matchesAge
+                                ? 'bg-lab-indigo text-white ring-1 ring-indigo-300'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {quest.difficulty === 'all'
+                              ? t('quests.difficultyAll')
+                              : quest.difficulty}
+                          </span>
+                        )}
+                        {quest.estimatedMinutes !== undefined && quest.estimatedMinutes > 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                            {t('quests.estimatedMinutes', { minutes: quest.estimatedMinutes })}
+                          </span>
+                        )}
+                        {evaluated.isMastered && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 ring-1 ring-amber-300">
+                            {t('quests.masteredRibbon')}
+                          </span>
+                        )}
+                        {evaluated.isComplete && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                             <Award className="h-3 w-3" aria-hidden="true" />
                             {quest.badgeLabel}
@@ -436,17 +657,27 @@ export function ScienceQuestsView({
                   )}
                 </div>
 
+                {quest.safetyNote && (
+                  <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+                    <div>
+                      <span className="font-bold">{t('quests.safetyNoteTitle')}: </span>
+                      <span>{quest.safetyNote}</span>
+                    </div>
+                  </div>
+                )}
+
                 <div className="mt-3 flex items-center gap-2.5">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
-                        quest.isComplete ? 'bg-emerald-500' : 'bg-lab-amber'
+                        evaluated.isComplete ? 'bg-emerald-500' : 'bg-lab-amber'
                       }`}
                       style={{ width: `${percent}%` }}
                     />
                   </div>
                   <span className="text-[11px] font-bold tabular-nums text-slate-600">
-                    {quest.completedStepCount} / {quest.steps.length}
+                    {evaluated.completedStepCount} / {quest.steps.length}
                   </span>
                 </div>
               </div>
@@ -456,7 +687,13 @@ export function ScienceQuestsView({
                 {quest.steps.map((step) => {
                   const stepProgress = quest.progress[step.id];
                   const isCompleted = Boolean(stepProgress?.completed);
-                  const isToggling = togglingKey === `${quest.id}:${step.id}`;
+                  const isBonus = step.required === false;
+                  const tipKey = `${quest.id}:${step.id}`;
+                  const isToggling = togglingKey === tipKey;
+                  const hasTips = Boolean(
+                    step.magnificationTip || step.lightingTip || step.discussionQuestion
+                  );
+                  const tipsOpen = Boolean(expandedTips[tipKey]);
                   const linkedSpecimen = stepProgress?.specimenId
                     ? specimenById.get(stepProgress.specimenId)
                     : undefined;
@@ -492,6 +729,11 @@ export function ScienceQuestsView({
                             >
                               {step.prompt}
                             </p>
+                            {isBonus && (
+                              <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                {t('quests.bonusStepBadge')}
+                              </span>
+                            )}
                             {isCompleted && stepProgress?.verifiedByAI && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-lab-teal">
                                 <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
@@ -503,6 +745,54 @@ export function ScienceQuestsView({
                             <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
                               {t('quests.hintPrefix', { hint: step.hint })}
                             </p>
+                          )}
+
+                          {hasTips && (
+                            <div className="mt-2">
+                              <button
+                                type="button"
+                                aria-expanded={tipsOpen}
+                                onClick={() => toggleStepTips(tipKey)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200 hover:text-slate-900"
+                              >
+                                <Lightbulb className="h-3 w-3 text-amber-500" aria-hidden="true" />
+                                {tipsOpen ? t('quests.hideTips') : t('quests.showTips')}
+                                {tipsOpen ? (
+                                  <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                                )}
+                              </button>
+
+                              {tipsOpen && (
+                                <div className="mt-1.5 space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-700">
+                                  {step.magnificationTip && (
+                                    <p>
+                                      <span className="font-bold text-slate-800">
+                                        {t('quests.magnificationTipLabel')}:{' '}
+                                      </span>
+                                      {step.magnificationTip}
+                                    </p>
+                                  )}
+                                  {step.lightingTip && (
+                                    <p>
+                                      <span className="font-bold text-slate-800">
+                                        {t('quests.lightingTipLabel')}:{' '}
+                                      </span>
+                                      {step.lightingTip}
+                                    </p>
+                                  )}
+                                  {step.discussionQuestion && (
+                                    <p>
+                                      <span className="font-bold text-slate-800">
+                                        {t('quests.discussionQuestionLabel')}:{' '}
+                                      </span>
+                                      {step.discussionQuestion}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           )}
 
                           {linkedSpecimen && (
@@ -567,6 +857,7 @@ export function ScienceQuestsView({
           );
         })}
       </div>
+      )}
 
       {/* Create / Edit Custom Quest Modal */}
       {modalOpen && (
@@ -763,6 +1054,16 @@ export function ScienceQuestsView({
                             className="w-full rounded-lg border border-lab-border bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-lab-indigo focus:outline-none focus:ring-2 focus:ring-lab-indigo/20"
                           />
                         </div>
+
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={step.required === false}
+                            onChange={(e) => handleStepRequiredChange(index, !e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-lab-amber focus:ring-lab-amber"
+                          />
+                          <span>{t('quests.stepBonusLabel')}</span>
+                        </label>
                       </div>
                     </div>
                   ))}

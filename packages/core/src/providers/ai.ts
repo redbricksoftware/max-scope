@@ -46,6 +46,7 @@ export interface QuestVerifyRequest {
   mimeType: string;
   questTitle: string;
   stepPrompt: string;
+  sampleObjective?: string;
   ageLevel: AgeLevel;
   locale?: SupportedLocale;
 }

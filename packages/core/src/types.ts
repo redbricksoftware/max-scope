@@ -125,10 +125,38 @@ export interface WorkspaceInfo {
   specimenCount: number;
 }
 
+export type QuestCategory =
+  | 'kitchen'
+  | 'nature'
+  | 'materials'
+  | 'craft'
+  | 'water'
+  | 'earth'
+  | 'biology'
+  | 'tech'
+  | 'forensics'
+  | 'optics'
+  | 'custom';
+
+export type QuestDifficulty = 'all' | AgeLevel;
+
+export type QuestSource =
+  | 'built-in'
+  | 'local-custom'
+  | 'imported'
+  | 'cloud-org'
+  | 'cloud-library';
+
 export interface QuestStep {
   id: string;
   prompt: string;
   hint: string;
+  sampleObjective?: string;
+  magnificationTip?: string;
+  lightingTip?: string;
+  discussionQuestion?: string;
+  referenceImageUrl?: string;
+  required?: boolean;
 }
 
 export interface Quest {
@@ -139,6 +167,16 @@ export interface Quest {
   badgeLabel: string;
   builtIn: boolean;
   steps: QuestStep[];
+  category?: QuestCategory;
+  difficulty?: QuestDifficulty;
+  estimatedMinutes?: number;
+  tags?: string[];
+  safetyNote?: string;
+  author?: string;
+  source?: QuestSource;
+  packId?: string;
+  version?: number;
+  updatedAt?: string;
 }
 
 export interface QuestStepProgress {
@@ -152,6 +190,11 @@ export interface QuestWithProgress extends Quest {
   progress: Record<string, QuestStepProgress>;
   completedStepCount: number;
   isComplete: boolean;
+  isMastered?: boolean;
+  requiredStepCount?: number;
+  completedRequiredStepCount?: number;
+  bonusStepCount?: number;
+  completedBonusStepCount?: number;
 }
 
 export interface ActiveQuestStepRef {

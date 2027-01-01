@@ -153,7 +153,7 @@ describe('@max-scope/core i18n engine', () => {
     expect(formatLocalizedNumber(42, 'ar').length).toBeGreaterThan(0);
   });
 
-  it('localizes all 4 built-in starter quests and 16 steps across all 10 locales while leaving custom quests untouched', () => {
+  it('localizes all 12 built-in starter quests and 48 steps (including safety notes & tips) across all 10 locales while leaving custom quests untouched', () => {
     for (const locale of SUPPORTED_LOCALE_CODES) {
       const quests = getLocalizedStarterQuests(locale);
       expect(quests).toHaveLength(STARTER_QUESTS.length);
@@ -167,12 +167,22 @@ describe('@max-scope/core i18n engine', () => {
         expect(localized.description.trim().length).toBeGreaterThan(0);
         expect(localized.badgeLabel.trim().length).toBeGreaterThan(0);
 
+        if (original.safetyNote) {
+          expect(localized.safetyNote?.trim().length).toBeGreaterThan(0);
+        }
+
         if (locale !== 'en') {
           expect(localized.title).not.toBe(original.title);
+          if (original.safetyNote) {
+            expect(localized.safetyNote).not.toBe(original.safetyNote);
+          }
           for (let j = 0; j < original.steps.length; j += 1) {
             expect(localized.steps[j].id).toBe(original.steps[j].id);
             expect(localized.steps[j].prompt).not.toBe(original.steps[j].prompt);
             expect(localized.steps[j].hint.trim().length).toBeGreaterThan(0);
+            expect(localized.steps[j].magnificationTip?.trim().length).toBeGreaterThan(0);
+            expect(localized.steps[j].lightingTip?.trim().length).toBeGreaterThan(0);
+            expect(localized.steps[j].discussionQuestion?.trim().length).toBeGreaterThan(0);
           }
         }
       }

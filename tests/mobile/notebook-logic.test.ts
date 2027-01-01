@@ -357,6 +357,33 @@ describe('notebook-logic', () => {
         earnedBadges: []
       });
     });
+
+    it('awards base badge when required steps finish even if bonus step is incomplete', () => {
+      const questWithBonus = makeQuest({
+        id: 'bonus-q',
+        title: 'Bonus Quest',
+        badgeEmoji: '🌟',
+        badgeLabel: 'Bonus Finder',
+        builtIn: false,
+        steps: [
+          { id: 'r1', prompt: 'Required step', hint: '', required: true },
+          { id: 'b1', prompt: 'Bonus step', hint: '', required: false }
+        ],
+        progress: {
+          r1: { completed: true }
+        }
+      });
+
+      const summary = computeQuestSummary([questWithBonus]);
+      expect(summary.completedQuests).toBe(1);
+      expect(summary.completedCustomQuests).toBe(1);
+      expect(summary.totalSteps).toBe(2);
+      expect(summary.completedSteps).toBe(1);
+      expect(summary.overallPercent).toBe(50);
+      expect(summary.earnedBadges).toEqual([
+        { id: 'bonus-q', emoji: '🌟', label: 'Bonus Finder' }
+      ]);
+    });
   });
 
   describe('helpers', () => {

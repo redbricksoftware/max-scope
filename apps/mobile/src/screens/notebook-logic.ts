@@ -1,4 +1,5 @@
 import {
+  evaluateQuestProgress,
   formatLocalizedDate,
   getSpecimenDisplayTitle,
   t as translateKey,
@@ -206,28 +207,24 @@ export function computeQuestSummary(quests: readonly QuestWithProgress[]): Quest
   for (const quest of quests) {
     totalQuests += 1;
     const stepCount = quest.steps.length;
-    const questCompletedSteps = quest.steps.reduce(
-      (count, step) => count + (quest.progress[step.id]?.completed ? 1 : 0),
-      0
-    );
-    const questComplete = stepCount > 0 && questCompletedSteps === stepCount;
+    const evaluated = evaluateQuestProgress(quest, quest.progress);
 
     totalSteps += stepCount;
-    completedSteps += questCompletedSteps;
+    completedSteps += evaluated.completedStepCount;
 
     if (quest.builtIn) {
       starterQuestCount += 1;
-      if (questComplete) {
+      if (evaluated.isComplete) {
         completedStarterQuests += 1;
       }
     } else {
       customQuestCount += 1;
-      if (questComplete) {
+      if (evaluated.isComplete) {
         completedCustomQuests += 1;
       }
     }
 
-    if (questComplete) {
+    if (evaluated.isComplete) {
       completedQuests += 1;
       earnedBadges.push({
         id: quest.id,

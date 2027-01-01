@@ -511,15 +511,15 @@ describe('ScienceQuestsView', () => {
       />
     );
 
-    // All 4 starter packs appear.
+    // All 12 starter packs appear.
     for (const starter of STARTER_QUESTS) {
-      expect(screen.getByText(starter.title)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: starter.title })).toBeInTheDocument();
     }
 
     // Earned badge appears in summary and on the completed quest card.
     expect(screen.getByText(/Badges Earned \(1\)/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Kitchen Explorer/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/1 \/ 4 packs/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 \/ 12 packs/i)).toBeInTheDocument();
 
     // Built-in starter packs cannot be edited or deleted.
     expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument();
@@ -910,5 +910,175 @@ describe('App view wiring', () => {
     vi.useRealTimers();
     fireEvent.click(screen.getByRole('button', { name: /show in folder/i }));
     expect(await screen.findByText('Finder failed')).toBeInTheDocument();
+  });
+
+  it('supports v2 search, status/category filters, difficulty highlight, safety notes, expandable lab tips, bonus steps, and mastery ribbon', async () => {
+    const bonusCustomQuest: Quest = {
+      id: 'custom-bonus',
+      title: 'Bonus Lab',
+      description: 'Test optional bonus step behavior.',
+      badgeEmoji: '🌟',
+      badgeLabel: 'Bonus Ace',
+      builtIn: false,
+      category: 'custom',
+      difficulty: '10-13',
+      estimatedMinutes: 12,
+      tags: ['special'],
+      safetyNote: 'Use plastic slides only.',
+      steps: [
+        {
+          id: 'req-1',
+          prompt: 'Inspect a leaf hair',
+          hint: 'Use side light',
+          magnificationTip: 'Start at 50x',
+          lightingTip: 'Low LED',
+          discussionQuestion: 'Why are hairs helpful?',
+          required: true
+        },
+        {
+          id: 'opt-1',
+          prompt: 'Compare two leaf edges',
+          hint: 'Optional challenge',
+          required: false
+        }
+      ]
+    };
+
+    const quests = makeQuestsWithProgress([bonusCustomQuest]).map((q) => {
+      if (q.id === 'custom-bonus') {
+        return {
+          ...q,
+          progress: { 'req-1': { completed: true } },
+          completedStepCount: 1,
+          isComplete: true,
+          isMastered: false
+        };
+      }
+      if (q.id === 'kitchen-lab') {
+        return {
+          ...q,
+          progress: { 'kitchen-crystals': { completed: true } },
+          completedStepCount: 1,
+          isComplete: false
+        };
+      }
+      return q;
+    });
+
+    render(
+      <ScienceQuestsView
+        quests={quests}
+        specimens={[]}
+        ageLevel="10-13"
+        onActivateQuestStep={vi.fn()}
+        onQuestsChanged={vi.fn()}
+        onQuestUpdated={vi.fn()}
+        onOpenSpecimenInNotebook={vi.fn()}
+      />
+    );
+
+    // Difficulty badge highlights matching ageLevel (10-13)
+    const bonusCard = screen.getByText('Bonus Lab').closest('article')!;
+    expect(within(bonusCard).getByText('10-13')).toHaveAttribute('data-age-match', 'true');
+    expect(within(bonusCard).getByText('12 min')).toBeInTheDocument();
+
+    // Safety note callout renders on packs with safety guidance
+    expect(within(bonusCard).getByText(/Use plastic slides only\./i)).toBeInTheDocument();
+    const waterCard = screen.getByText('Water & Pond Lab').closest('article')!;
+    expect(within(waterCard).getByText(/Safety Note:/i)).toBeInTheDocument();
+
+    // Bonus step badge & base badge earned without mastering
+    expect(within(bonusCard).getByText('Bonus')).toBeInTheDocument();
+    expect(within(bonusCard).getByText('Bonus Ace')).toBeInTheDocument();
+    expect(within(bonusCard).queryByText('★ Mastered')).not.toBeInTheDocument();
+
+    // Expand & collapse Lab Tips & Discussion
+    const tipsBtn = within(bonusCard).getByRole('button', { name: /Lab Tips & Discussion/i });
+    expect(tipsBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(tipsBtn);
+    expect(within(bonusCard).getByText('Start at 50x')).toBeInTheDocument();
+    expect(within(bonusCard).getByText('Low LED')).toBeInTheDocument();
+    expect(within(bonusCard).getByText('Why are hairs helpful?')).toBeInTheDocument();
+    const hideBtn = within(bonusCard).getByRole('button', { name: /Hide Lab Tips/i });
+    expect(hideBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(hideBtn);
+    expect(within(bonusCard).queryByText('Start at 50x')).not.toBeInTheDocument();
+
+    // Status filter pills: In Progress, Completed, Assigned, All
+    const statusGroup = screen.getByRole('group', { name: /Filter quests by status/i });
+    fireEvent.click(within(statusGroup).getByRole('button', { name: 'In Progress' }));
+    expect(screen.getByText('Kitchen Lab')).toBeInTheDocument();
+    expect(screen.queryByText('Bonus Lab')).not.toBeInTheDocument();
+
+    fireEvent.click(within(statusGroup).getByRole('button', { name: 'Completed' }));
+    expect(screen.getByText('Bonus Lab')).toBeInTheDocument();
+    expect(screen.queryByText('Kitchen Lab')).not.toBeInTheDocument();
+
+    fireEvent.click(within(statusGroup).getByRole('button', { name: 'Assigned' }));
+    expect(screen.getByText(/No quests match your current search or filters/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }));
+    expect(screen.getByText('Kitchen Lab')).toBeInTheDocument();
+
+    // Category filter chip
+    const categoryGroup = screen.getByRole('group', { name: /Filter quests by category/i });
+    fireEvent.click(within(categoryGroup).getByRole('button', { name: 'Optics' }));
+    expect(screen.getByText('Light & Optics Challenge')).toBeInTheDocument();
+    expect(screen.queryByText('Kitchen Lab')).not.toBeInTheDocument();
+    fireEvent.click(within(categoryGroup).getByRole('button', { name: 'All Categories' }));
+
+    // Search input + clear search button
+    const searchInput = screen.getByLabelText('Search quests');
+    fireEvent.change(searchInput, { target: { value: 'hologram' } });
+    expect(screen.getByText('Micro-Security & Forensics')).toBeInTheDocument();
+    expect(screen.queryByText('Kitchen Lab')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByText('Kitchen Lab')).toBeInTheDocument();
+
+    cleanup();
+
+    // Mastered ribbon renders when all required and bonus steps are completed
+    const masteredQuests = quests.map((q) =>
+      q.id === 'custom-bonus'
+        ? {
+            ...q,
+            progress: { 'req-1': { completed: true }, 'opt-1': { completed: true } },
+            completedStepCount: 2,
+            isComplete: true,
+            isMastered: true
+          }
+        : q
+    );
+    render(
+      <ScienceQuestsView
+        quests={masteredQuests}
+        specimens={[]}
+        ageLevel="10-13"
+        onActivateQuestStep={vi.fn()}
+        onQuestsChanged={vi.fn()}
+        onQuestUpdated={vi.fn()}
+        onOpenSpecimenInNotebook={vi.fn()}
+      />
+    );
+    expect(screen.getByText('★ Mastered')).toBeInTheDocument();
+
+    // Creating a custom quest with Optional bonus step checked sends required: false
+    fireEvent.click(screen.getByRole('button', { name: /new quest/i }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/quest title/i), {
+      target: { value: 'Optional Hunt' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/step 1 prompt/i), {
+      target: { value: 'Extra challenge' }
+    });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Optional bonus step/i }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /save quest/i }));
+    await waitFor(() => {
+      expect(api.saveCustomQuest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Optional Hunt',
+          steps: [{ prompt: 'Extra challenge', hint: '', required: false }]
+        })
+      );
+    });
   });
 });

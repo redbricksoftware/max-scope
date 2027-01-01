@@ -49,7 +49,8 @@ export interface DialogLike {
   showOpenDialog(options: {
     title?: string;
     properties?: Array<'openDirectory' | 'createDirectory'>;
-  }): Promise<{ canceled: boolean; filePaths: string[] }>;
+    securityScopedBookmarks?: boolean;
+  }): Promise<{ canceled: boolean; filePaths: string[]; bookmarks?: string[] }>;
 }
 
 export interface ShellLike {
@@ -68,6 +69,8 @@ export interface IpcHandlerDeps {
   shell: ShellLike;
   systemPreferences?: SystemPreferencesLike;
   platform?: NodeJS.Platform;
+  isMas?: boolean;
+  onWorkspaceBookmark?: (bookmark?: string) => void;
   fetchImpl?: typeof fetch;
 }
 
@@ -130,6 +133,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     shell,
     systemPreferences,
     platform = process.platform,
+    isMas = Boolean(process.mas),
+    onWorkspaceBookmark,
     fetchImpl = fetch
   } = deps;
 
@@ -256,14 +261,17 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): IpcController {
     const settings = await configStore.getSettingsView();
     const result = await dialog.showOpenDialog({
       title: t(settings.language, 'dialog.chooseWorkspaceTitle'),
-      properties: ['openDirectory', 'createDirectory']
+      properties: ['openDirectory', 'createDirectory'],
+      ...(isMas ? { securityScopedBookmarks: true } : {})
     });
     if (result.canceled || result.filePaths.length === 0) {
       return null;
     }
 
+    const bookmark = result.bookmarks?.[0]?.trim() || undefined;
     const nextInfo = await storage.setWorkspaceFolder(result.filePaths[0]);
-    await configStore.setWorkspaceFolder(nextInfo.folderPath);
+    await configStore.setWorkspaceFolder(nextInfo.folderPath, bookmark);
+    onWorkspaceBookmark?.(bookmark);
     return nextInfo;
   });
 

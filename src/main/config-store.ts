@@ -56,6 +56,7 @@ interface StoredPin {
 interface PersistedConfig {
   version: number;
   workspacePath: string;
+  workspaceBookmark?: string;
   ageLevel: AgeLevel;
   language: SupportedLocale;
   activeProvider: BYOKProviderKind;
@@ -267,15 +268,27 @@ export class ConfigStore {
     });
   }
 
-  /** Sets the active local workspace directory path. */
-  async setWorkspaceFolder(dir: string): Promise<AppSettingsView> {
+  /** Returns the saved macOS security-scoped bookmark for the workspace folder, if any. */
+  async getWorkspaceBookmark(): Promise<string | null> {
+    const config = await this.readConfig();
+    return config.workspaceBookmark ?? null;
+  }
+
+  /** Sets the active local workspace directory path and optional MAS security-scoped bookmark. */
+  async setWorkspaceFolder(dir: string, securityScopedBookmark?: string): Promise<AppSettingsView> {
     const trimmed = dir.trim();
     if (!trimmed) {
       throw new Error('Workspace folder path cannot be empty.');
     }
     const normalized = resolve(trimmed);
+    const trimmedBookmark = securityScopedBookmark?.trim();
     return this.updateConfig((config) => {
       config.workspacePath = normalized;
+      if (trimmedBookmark) {
+        config.workspaceBookmark = trimmedBookmark;
+      } else {
+        delete config.workspaceBookmark;
+      }
     });
   }
 
@@ -480,9 +493,15 @@ export class ConfigStore {
       pin = { salt: raw.pin.salt, hash: raw.pin.hash };
     }
 
+    const workspaceBookmark =
+      typeof raw.workspaceBookmark === 'string' && raw.workspaceBookmark.trim().length > 0
+        ? raw.workspaceBookmark.trim()
+        : undefined;
+
     return {
       version: CONFIG_VERSION,
       workspacePath,
+      ...(workspaceBookmark ? { workspaceBookmark } : {}),
       ageLevel,
       language,
       activeProvider,

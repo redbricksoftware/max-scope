@@ -334,6 +334,18 @@ describe('ConfigStore', () => {
     );
     await expect(store.setWorkspaceFolder('   ')).rejects.toThrow('cannot be empty');
   });
+
+  it('persists, reloads, and clears macOS security-scoped workspace bookmarks', async () => {
+    const store = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+    expect(await store.getWorkspaceBookmark()).toBeNull();
+
+    await store.setWorkspaceFolder(defaultWorkspaceDir, '  bookmark-data-123  ');
+    const reloaded = new ConfigStore(userDataDir, defaultWorkspaceDir, createMockCipher(true));
+    expect(await reloaded.getWorkspaceBookmark()).toBe('bookmark-data-123');
+
+    await reloaded.setWorkspaceFolder(defaultWorkspaceDir);
+    expect(await reloaded.getWorkspaceBookmark()).toBeNull();
+  });
 });
 
 describe('ElectronSafeStorageCipher', () => {

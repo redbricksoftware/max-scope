@@ -770,4 +770,45 @@ describe('registerIpcHandlers', () => {
     expect(emptyLive.source).toBe('fallback');
     expect(emptyLive.models.length).toBeGreaterThan(0);
   });
+
+  it('requests, persists, and notifies security-scoped bookmarks when choosing workspace in MAS mode', async () => {
+    const onWorkspaceBookmark = vi.fn();
+    registerIpcHandlers({
+      ipcMain,
+      configStore,
+      storage,
+      dialog,
+      shell,
+      systemPreferences,
+      platform: 'darwin',
+      isMas: true,
+      onWorkspaceBookmark,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    dialog.showOpenDialog.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: [alternateDir],
+      bookmarks: ['mas-bookmark-token']
+    });
+
+    const chosen = await ipcMain.invoke<{ folderPath: string }>(
+      IPC_CHANNELS.WORKSPACE_CHOOSE_FOLDER
+    );
+    expect(chosen?.folderPath).toBe(alternateDir);
+    expect(dialog.showOpenDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ securityScopedBookmarks: true })
+    );
+    expect(await configStore.getWorkspaceBookmark()).toBe('mas-bookmark-token');
+    expect(onWorkspaceBookmark).toHaveBeenCalledWith('mas-bookmark-token');
+
+    dialog.showOpenDialog.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: [alternateDir],
+      bookmarks: ['   ']
+    });
+    await ipcMain.invoke(IPC_CHANNELS.WORKSPACE_CHOOSE_FOLDER);
+    expect(await configStore.getWorkspaceBookmark()).toBeNull();
+    expect(onWorkspaceBookmark).toHaveBeenLastCalledWith(undefined);
+  });
 });

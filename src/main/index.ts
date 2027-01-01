@@ -114,6 +114,31 @@ void app.whenReady().then(async () => {
     osLocale
   );
   const initialSettings = await configStore.getSettingsView();
+  let stopAccessingWorkspace: (() => void) | undefined;
+  const activateSecurityScopedBookmark = (bookmark?: string): void => {
+    if (stopAccessingWorkspace) {
+      stopAccessingWorkspace();
+      stopAccessingWorkspace = undefined;
+    }
+    if (
+      process.mas &&
+      bookmark &&
+      typeof app.startAccessingSecurityScopedResource === 'function'
+    ) {
+      try {
+        const stop = app.startAccessingSecurityScopedResource(bookmark);
+        stopAccessingWorkspace = () => {
+          stop();
+        };
+      } catch (error) {
+        console.warn('Failed to restore security-scoped bookmark for workspace folder.', error);
+      }
+    }
+  };
+
+  const savedBookmark = await configStore.getWorkspaceBookmark();
+  activateSecurityScopedBookmark(savedBookmark ?? undefined);
+
   const storage = new LocalStorageProvider(initialSettings.workspacePath);
   try {
     await storage.setWorkspaceFolder(initialSettings.workspacePath);
@@ -149,7 +174,16 @@ void app.whenReady().then(async () => {
     dialog,
     shell,
     systemPreferences,
-    platform: process.platform
+    platform: process.platform,
+    isMas: Boolean(process.mas),
+    onWorkspaceBookmark: activateSecurityScopedBookmark
+  });
+
+  app.on('will-quit', () => {
+    if (stopAccessingWorkspace) {
+      stopAccessingWorkspace();
+      stopAccessingWorkspace = undefined;
+    }
   });
 
   createMainWindow();

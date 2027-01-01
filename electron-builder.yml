@@ -20,7 +20,19 @@ mac:
   extendInfo:
     CFBundleName: Max-Scope
     CFBundleDisplayName: Max-Scope
+    ITSAppUsesNonExemptEncryption: false
     NSCameraUsageDescription: Max-Scope needs access to your USB microscope or camera so you can view live specimens, take photos, and record videos.
+mas:
+  category: public.app-category.education
+  icon: build/icon.icns
+  type: distribution
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  notarize: false
+  entitlements: build/entitlements.mas.plist
+  entitlementsInherit: build/entitlements.mas.inherit.plist
+  provisioningProfile: build/embedded.provisionprofile
+  artifactName: ${productName}-${version}-${arch}-mas.${ext}
 dmg:
   title: ${productName} ${version}
   icon: build/icon.icns

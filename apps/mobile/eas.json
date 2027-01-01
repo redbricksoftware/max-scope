@@ -1,0 +1,32 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "node": "22.14.0",
+      "pnpm": "11.29.2"
+    },
+    "preview": {
+      "distribution": "internal",
+      "node": "22.14.0",
+      "pnpm": "11.29.2"
+    },
+    "production": {
+      "autoIncrement": true,
+      "node": "22.14.0",
+      "pnpm": "11.29.2"
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "ascAppId": "6854821169",
+        "appleTeamId": "6M373853AZ"
+      }
+    }
+  }
+}

@@ -34,6 +34,7 @@ notary.env
 *.pfx
 *.pem
 *.key
+*.provisionprofile
 
 # OS files
 .DS_Store

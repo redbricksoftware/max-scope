@@ -2,7 +2,7 @@
   "expo": {
     "name": "Max-Scope",
     "slug": "max-scope",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "scheme": "maxscope",
@@ -29,6 +29,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.redbricksoftware.maxscope",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Max-Scope uses the camera so you can view specimens and capture photos or videos in your Field Notebook.",
         "NSPhotoLibraryUsageDescription": "Max-Scope accesses your photo library so you can import specimen images and save captures.",
         "NSPhotoLibraryAddUsageDescription": "Max-Scope saves captured specimen photos and videos to your photo library when you export them.",
@@ -62,6 +63,12 @@
         }
       ],
       "expo-secure-store"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "53d3587e-b290-44a0-8fc2-4db80b506a2d"
+      }
+    },
+    "owner": "bryceredbricksoftwarecom"
   }
 }

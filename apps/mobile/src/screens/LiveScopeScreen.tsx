@@ -23,7 +23,7 @@ import {
   type PanResponderGestureState
 } from 'react-native';
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import {
   createAIProvider,
@@ -1679,11 +1679,11 @@ const styles = StyleSheet.create({
     alignItems: 'center'
   },
   gestureSurface: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     overflow: 'hidden'
   },
   transformedMedia: {
-    ...StyleSheet.absoluteFillObject
+    ...StyleSheet.absoluteFill
   },
   recoveryCard: {
     width: '90%',

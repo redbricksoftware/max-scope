@@ -15,7 +15,7 @@
       "node": "22.14.0",
       "pnpm": "11.29.2",
       "ios": {
-        "image": "macos-sequoia-15.6-xcode-26.2"
+        "image": "latest"
       }
     },
     "production": {
@@ -23,7 +23,7 @@
       "node": "22.14.0",
       "pnpm": "11.29.2",
       "ios": {
-        "image": "macos-sequoia-15.6-xcode-26.2"
+        "image": "latest"
       }
     }
   },

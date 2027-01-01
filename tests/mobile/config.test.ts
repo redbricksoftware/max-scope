@@ -95,9 +95,9 @@ describe('apps/mobile Expo configuration and branding', () => {
       'registerRootComponent(App)'
     );
 
-    expect(pkg.dependencies.expo).toMatch(/^~52\./);
-    expect(pkg.dependencies['react-native']).toMatch(/^0\.76\./);
-    expect(pkg.dependencies.react).toBe('18.3.1');
+    expect(pkg.dependencies.expo).toMatch(/^~58\./);
+    expect(pkg.dependencies['react-native']).toMatch(/^0\.88\./);
+    expect(pkg.dependencies.react).toBe('19.3.0');
     expect(pkg.dependencies['@max-scope/core']).toBe('workspace:*');
     for (const dep of [
       'expo-camera',
